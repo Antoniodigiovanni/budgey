@@ -1,0 +1,10 @@
+node_modules
+dist
+data
+.git
+.env
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+docs/evidence
+.DS_Store

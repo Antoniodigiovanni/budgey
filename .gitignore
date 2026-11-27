@@ -1,0 +1,18 @@
+node_modules
+dist/
+.env
+*.log
+coverage/
+
+# Preserve reviewable test evidence.
+!docs/evidence/*.log
+
+# Internal implementation handoff notes (not project docs)
+implementation-result.md
+repair-result.md
+
+# Local SQLite data
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
