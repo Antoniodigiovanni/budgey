@@ -11,7 +11,7 @@ function parseCsvSample(
   let row: string[] = [];
   let cell = "";
   let inQuotes = false;
-  for (let i = 0; i < clean.length && rows.length < 6; i++) {
+  for (let i = 0; i < clean.length && rows.length < 5; i++) {
     const ch = clean[i];
     if (inQuotes) {
       if (ch === '"' && clean[i + 1] === '"') {
@@ -37,13 +37,13 @@ function parseCsvSample(
       cell += ch;
     }
   }
-  if ((cell.length > 0 || row.length > 0) && rows.length < 6) {
+  if ((cell.length > 0 || row.length > 0) && rows.length < 5) {
     row.push(cell);
     if (row.some((c) => c.trim() !== "")) rows.push(row);
   }
   return {
     headers: (rows[0] || []).map((h) => h.trim()),
-    sampleRows: rows.slice(1, 5),
+    sampleRows: rows.slice(1, 4),
   };
 }
 
@@ -62,12 +62,12 @@ function detectFilePreview(raw: string, name: string) {
       if (Array.isArray(arr) && arr.length > 0 && typeof arr[0] === "object") {
         const headers = Object.keys(arr[0]);
         const sampleRows = arr
-          .slice(0, 4)
+          .slice(0, 3)
           .map((item: Row) => headers.map((h) => String(item?.[h] ?? "")));
         return { format: "json" as const, delimiter: ",", headers, sampleRows };
       }
     } catch {
-      // fall through to CSV detection
+      // fall back to CSV
     }
   }
   const firstLine = trimmed.split(/\r?\n/)[0] || "";
@@ -123,7 +123,7 @@ export default function Imports({
   const [sampleRows, setSampleRows] = useState<string[][]>([]);
   const [headers, setHeaders] = useState<string[]>([]);
 
-  // Field mapping state
+  // Mapping fields
   const [profileName, setProfileName] = useState("");
   const [source, setSource] = useState("");
   const [format, setFormat] = useState<"csv" | "json">("csv");
@@ -148,13 +148,16 @@ export default function Imports({
   );
   const [stripCurrency, setStripCurrency] = useState(true);
 
-  // Batch review state
+  // Review state
   const [review, setReview] = useState<Row | null>(null);
   const [decisions, setDecisions] = useState<Record<number, string>>({});
   const [rowCategories, setRowCategories] = useState<Record<number, string>>(
     {},
   );
   const [rowKinds, setRowKinds] = useState<Record<number, string>>({});
+  const [rowDestinations, setRowDestinations] = useState<
+    Record<number, string>
+  >({});
   const [bulkCategory, setBulkCategory] = useState("");
 
   const applyDetectedHeaders = (
@@ -190,16 +193,8 @@ export default function Imports({
         detectedHeaders[1] ||
         "",
     );
-    const debit = guessHeader(detectedHeaders, [
-      /debit/i,
-      /outflow/i,
-      /withdrawal/i,
-    ]);
-    const credit = guessHeader(detectedHeaders, [
-      /credit/i,
-      /inflow/i,
-      /deposit/i,
-    ]);
+    const debit = guessHeader(detectedHeaders, [/debit/i, /outflow/i]);
+    const credit = guessHeader(detectedHeaders, [/credit/i, /inflow/i]);
     const amt = guessHeader(detectedHeaders, [/amount/i, /value/i, /total/i]);
     if (debit && credit) {
       setAmountMode("split");
@@ -215,9 +210,9 @@ export default function Imports({
     setCategoryCol(guessHeader(detectedHeaders, [/category/i, /envelope/i]));
     setKindCol(guessHeader(detectedHeaders, [/^type$/i, /^kind$/i]));
     setExternalCol(
-      guessHeader(detectedHeaders, [/id$/i, /reference/i, /fitid/i, /txid/i]),
+      guessHeader(detectedHeaders, [/id$/i, /reference/i, /txid/i]),
     );
-    setMemoCol(guessHeader(detectedHeaders, [/memo/i, /note/i, /details/i]));
+    setMemoCol(guessHeader(detectedHeaders, [/memo/i, /note/i]));
     setCurrencyCol(guessHeader(detectedHeaders, [/currency/i, /ccy/i]));
     if (!source) {
       setSource(
@@ -236,7 +231,7 @@ export default function Imports({
     }
   };
 
-  const applyPreset = (preset: "generic" | "eu" | "card" | "wise" | "json") => {
+  const applyPreset = (preset: "generic" | "eu" | "card" | "json") => {
     if (preset === "generic") {
       setFormat("csv");
       setDelimiter(",");
@@ -258,13 +253,6 @@ export default function Imports({
       setDecimal(".");
       setThousands(",");
       setSign("positive-expense");
-    } else if (preset === "wise") {
-      setFormat("csv");
-      setDelimiter(",");
-      setDateFormat("ISO");
-      setDecimal(".");
-      setThousands(",");
-      setSign("negative-expense");
     } else if (preset === "json") {
       setFormat("json");
       setDateFormat("ISO");
@@ -280,23 +268,26 @@ export default function Imports({
     const nextDecisions: Record<number, string> = {};
     const nextCats: Record<number, string> = {};
     const nextKinds: Record<number, string> = {};
+    const nextDests: Record<number, string> = {};
     for (const r of v.rows as Row[]) {
       if (r.decision) nextDecisions[r.row_number] = r.decision;
       if (r.parsed?.splits?.[0]?.category_id) {
         nextCats[r.row_number] = r.parsed.splits[0].category_id;
       }
-      if (r.parsed?.kind) {
+      if (!r.decision && r.parsed?.suggested_transfer) {
+        nextKinds[r.row_number] = "transfer";
+        nextDests[r.row_number] = r.parsed.suggested_transfer.destination_id;
+      } else if (r.parsed?.kind) {
         nextKinds[r.row_number] = r.parsed.kind;
       }
     }
     setDecisions(nextDecisions);
     setRowCategories(nextCats);
     setRowKinds(nextKinds);
+    setRowDestinations(nextDests);
     setStep(3);
     if (repeated) {
-      setNotice(
-        "This exact file and mapping already have a batch. Showing the original result.",
-      );
+      setNotice("Existing batch loaded for this file and mapping.");
     }
   };
 
@@ -328,15 +319,13 @@ export default function Imports({
       })
       .catch(() => {
         setRawText("");
-        setError(
-          "The file must be valid UTF-8. Convert its encoding before importing.",
-        );
+        setError("File must be valid UTF-8.");
       });
   };
 
   const previewWithProfile = async (selectedProfileId: string) => {
-    if (!accountId) throw Error("Choose a destination account first");
-    if (!rawText) throw Error("Choose a CSV or JSON file first");
+    if (!accountId) throw Error("Choose an account first");
+    if (!rawText) throw Error("Choose a file first");
     const r = await api("/imports/preview", {
       account_id: accountId,
       profile_id: selectedProfileId,
@@ -352,8 +341,8 @@ export default function Imports({
     setError("");
     try {
       if (!online) throw Error("Reconnect before importing");
-      if (!accountId) throw Error("Create or choose an account first");
-      if (!rawText) throw Error("Upload a CSV or JSON file first");
+      if (!accountId) throw Error("Choose an account first");
+      if (!rawText) throw Error("Upload a file first");
       const created = await api("/profiles", {
         name: profileName.trim(),
         config: {
@@ -393,14 +382,12 @@ export default function Imports({
     return {
       total: rows.length,
       ready: rows.filter((r) => !r.error && !r.duplicate).length,
-      probable: rows.filter((r) => !r.error && r.duplicate === "probable")
-        .length,
-      exact: rows.filter((r) => r.duplicate === "exact").length,
+      duplicates: rows.filter((r) => r.duplicate).length,
       errors: rows.filter((r) => r.error).length,
     };
   }, [review]);
 
-  const headerFieldSelect = (
+  const colField = (
     label: string,
     value: string,
     onChange: (v: string) => void,
@@ -414,7 +401,7 @@ export default function Imports({
           onChange={(e) => onChange(e.target.value)}
           required={required}
         >
-          <option value="">{required ? "Choose column…" : "None"}</option>
+          <option value="">{required ? "Select column…" : "None"}</option>
           {headers.map((h) => (
             <option key={h} value={h}>
               {h}
@@ -423,11 +410,10 @@ export default function Imports({
         </select>
       ) : (
         <input
-          type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
           required={required}
-          placeholder="Exact column name"
+          placeholder="Column name"
         />
       )}
     </label>
@@ -435,467 +421,380 @@ export default function Imports({
 
   return (
     <>
-      <div className="wizard-steps" role="tablist" aria-label="Import steps">
-        {[
-          [1, "01 · Source & File"],
-          [2, "02 · Map Fields"],
-          [3, "03 · Review & Post"],
-        ].map(([n, label]) => (
+      <div className="wizard-steps">
+        <div className="seg" role="tablist" aria-label="Import steps">
           <button
-            key={n}
             type="button"
-            className={step === n ? "chosen" : ""}
-            disabled={n === 3 && !review}
-            onClick={() => setStep(n as 1 | 2 | 3)}
+            className={step === 1 ? "active" : ""}
+            onClick={() => setStep(1)}
           >
-            {label}
+            1. Upload
           </button>
-        ))}
+          <button
+            type="button"
+            className={step === 2 ? "active" : ""}
+            disabled={!rawText}
+            onClick={() => setStep(2)}
+          >
+            2. Map fields
+          </button>
+          <button
+            type="button"
+            className={step === 3 ? "active" : ""}
+            disabled={!review}
+            onClick={() => setStep(3)}
+          >
+            3. Review
+          </button>
+        </div>
       </div>
 
       {step === 1 && (
-        <div className="import-grid">
-          <section className="panel padded">
-            <small className="eyebrow">01 / LOAD FROM ANY SOURCE</small>
-            <h2>Upload bank, card, or wallet export</h2>
-            <p className="hint">
-              Supports UTF-8 CSV, TSV, semicolon exports, and JSON transaction
-              arrays up to 1.5 MB / 5,000 rows.
-            </p>
-            <div className="form-stack">
-              <label>
-                Target account
-                <select
-                  value={accountId}
-                  onChange={(e) => setAccountId(e.target.value)}
-                >
-                  <option value="">Choose account…</option>
-                  {activeAccounts.map((a: Row) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name} ({a.type})
-                    </option>
-                  ))}
-                </select>
-              </label>
+        <div className="card">
+          <div className="card-head">
+            <h2>Import transactions (CSV or JSON)</h2>
+          </div>
+          <div className="card-body">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (profileId && rawText) {
+                  previewWithProfile(profileId).catch((err) =>
+                    setError((err as Error).message),
+                  );
+                } else {
+                  setStep(2);
+                }
+              }}
+            >
+              <div className="form-grid">
+                <label>
+                  Account
+                  <select
+                    value={accountId}
+                    onChange={(e) => setAccountId(e.target.value)}
+                    required
+                  >
+                    <option value="">Select account…</option>
+                    {activeAccounts.map((a: Row) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} ({a.type})
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-              <label>
-                File (CSV, TSV, or JSON)
-                <input
-                  type="file"
-                  accept=".csv,.tsv,.json,text/csv,application/json"
-                  onChange={(e) => handleFileChange(e.target.files?.[0])}
-                />
-              </label>
-
-              {headers.length > 0 && (
-                <div className="notice">
-                  Detected <b>{format.toUpperCase()}</b> · {headers.length}{" "}
-                  fields: {headers.join(" · ")}
-                </div>
-              )}
+                <label>
+                  File (CSV, TSV, or JSON)
+                  <input
+                    type="file"
+                    accept=".csv,.tsv,.json,text/csv,application/json"
+                    onChange={(e) => handleFileChange(e.target.files?.[0])}
+                    required={!rawText}
+                  />
+                </label>
+              </div>
 
               {profiles.length > 0 && (
                 <label>
-                  Use existing saved mapping (optional)
+                  Saved mapping (optional)
                   <select
                     value={profileId}
                     onChange={(e) => setProfileId(e.target.value)}
                   >
-                    <option value="">
-                      Create or customize mapping in Step 2…
-                    </option>
+                    <option value="">Map columns in next step…</option>
                     {profiles.map((p: Row) => (
                       <option key={p.id} value={p.id}>
-                        {p.name} ({p.config.source} · {p.config.format || "csv"}
-                        )
+                        {p.name} ({p.config.source})
                       </option>
                     ))}
                   </select>
                 </label>
               )}
 
-              <div className="inline-actions">
-                <button
-                  type="button"
-                  disabled={!rawText}
-                  onClick={() => setStep(2)}
-                >
-                  Map fields →
+              {headers.length > 0 && (
+                <p className="hint">
+                  Detected {format.toUpperCase()} · {headers.join(", ")}
+                </p>
+              )}
+
+              <div className="row-actions">
+                <button type="submit" disabled={busy || !online || !rawText}>
+                  {profileId ? "Preview import →" : "Map fields →"}
                 </button>
                 {profileId && rawText && (
                   <button
                     type="button"
-                    className="secondary"
-                    disabled={busy || !online || !accountId}
-                    onClick={() => {
-                      previewWithProfile(profileId).catch((e) =>
-                        setError((e as Error).message),
-                      );
-                    }}
+                    className="btn-ghost"
+                    onClick={() => setStep(2)}
                   >
-                    Preview with saved mapping →
+                    Create new mapping
                   </button>
                 )}
               </div>
-            </div>
-          </section>
-
-          <section className="panel padded">
-            <small className="eyebrow">SAVED SOURCE MAPPINGS</small>
-            <h2>Your import profiles</h2>
-            {profiles.length ? (
-              profiles.map((p: Row) => (
-                <div className="profile" key={p.id}>
-                  <div>
-                    <b>{p.name}</b>
-                    <small>
-                      {p.config.source} ·{" "}
-                      {(p.config.format || "csv").toUpperCase()} · v{p.version}
-                    </small>
-                    <p>
-                      {p.config.date} / {p.config.payee} /{" "}
-                      {p.config.amount ||
-                        `${p.config.debit}+${p.config.credit}`}{" "}
-                      · {p.config.dateFormat}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => {
-                      setProfileId(p.id);
-                      if (rawText && accountId) {
-                        previewWithProfile(p.id).catch((e) =>
-                          setError((e as Error).message),
-                        );
-                      } else {
-                        setNotice(
-                          `Selected "${p.name}". Choose your file and click Preview.`,
-                        );
-                      }
-                    }}
-                  >
-                    Select
-                  </button>
-                </div>
-              ))
-            ) : (
-              <p className="empty">
-                No saved mappings yet. Upload any export on the left to map its
-                columns visually.
-              </p>
-            )}
-          </section>
+            </form>
+          </div>
         </div>
       )}
 
       {step === 2 && (
-        <section className="panel padded">
-          <div className="panel-heading">
-            <div>
-              <small className="eyebrow">02 / MAP SOURCE FIELDS</small>
-              <h2>Map columns for {filename || "your export"}</h2>
-              <p>
-                Match your bank or wallet columns to Budgey’s ledger fields.
-                Mappings are saved as immutable profiles for future exports.
-              </p>
-            </div>
+        <div className="card">
+          <div className="card-head">
+            <h2>Map fields · {filename}</h2>
             <button
               type="button"
-              className="secondary"
+              className="btn-ghost btn-sm"
               onClick={() => setStep(1)}
             >
-              ← Back to file
+              ← Back
             </button>
           </div>
-
-          {sampleRows.length > 0 && (
-            <div className="table-scroll sample-preview">
-              <table>
-                <thead>
-                  <tr>
-                    {headers.map((h) => (
-                      <th key={h}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {sampleRows.map((row, idx) => (
-                    <tr key={idx}>
-                      {headers.map((_, cIdx) => (
-                        <td key={cIdx}>{row[cIdx] ?? ""}</td>
+          <div className="card-body">
+            {sampleRows.length > 0 && (
+              <div className="table-scroll" style={{ marginBottom: 18 }}>
+                <table>
+                  <thead>
+                    <tr>
+                      {headers.map((h) => (
+                        <th key={h}>{h}</th>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                  </thead>
+                  <tbody>
+                    {sampleRows.map((row, idx) => (
+                      <tr key={idx}>
+                        {headers.map((_, cIdx) => (
+                          <td key={cIdx}>{row[cIdx] ?? ""}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
-          <div className="preset-bar">
-            <span>Quick presets:</span>
-            <button
-              type="button"
-              className="secondary small-btn"
-              onClick={() => applyPreset("generic")}
-            >
-              Generic Bank CSV
-            </button>
-            <button
-              type="button"
-              className="secondary small-btn"
-              onClick={() => applyPreset("eu")}
-            >
-              European Semicolon (;)
-            </button>
-            <button
-              type="button"
-              className="secondary small-btn"
-              onClick={() => applyPreset("card")}
-            >
-              Credit Card (+ Expense)
-            </button>
-            <button
-              type="button"
-              className="secondary small-btn"
-              onClick={() => applyPreset("wise")}
-            >
-              Wise / Revolut ISO
-            </button>
-            <button
-              type="button"
-              className="secondary small-btn"
-              onClick={() => applyPreset("json")}
-            >
-              JSON Export
-            </button>
-          </div>
-
-          <form onSubmit={saveMappingAndPreview} className="mapping-form">
-            <div className="form-grid">
-              <label>
-                Profile name
-                <input
-                  required
-                  value={profileName}
-                  onChange={(e) => setProfileName(e.target.value)}
-                />
-              </label>
-              <label>
-                Source namespace (e.g. chase-checking)
-                <input
-                  required
-                  value={source}
-                  onChange={(e) => setSource(e.target.value)}
-                  pattern="[a-zA-Z0-9._-]+"
-                />
-              </label>
-              <label>
-                Format
-                <select
-                  value={format}
-                  onChange={(e) => {
-                    const f = e.target.value as "csv" | "json";
-                    setFormat(f);
-                  }}
-                >
-                  <option value="csv">CSV / TSV</option>
-                  <option value="json">JSON</option>
-                </select>
-              </label>
-              {format === "csv" && (
+            <form onSubmit={saveMappingAndPreview}>
+              <div className="form-grid">
                 <label>
-                  CSV delimiter
+                  Mapping name
+                  <input
+                    required
+                    value={profileName}
+                    onChange={(e) => setProfileName(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Source ID (e.g. chase-checking)
+                  <input
+                    required
+                    value={source}
+                    onChange={(e) => setSource(e.target.value)}
+                    pattern="[a-zA-Z0-9._-]+"
+                  />
+                </label>
+                {colField("Date column", dateCol, setDateCol, true)}
+                {colField("Payee column", payeeCol, setPayeeCol, true)}
+                <label>
+                  Amount style
                   <select
-                    value={delimiter}
-                    onChange={(e) => {
-                      const d = e.target.value as "," | ";" | "\t";
-                      setDelimiter(d);
-                      if (rawText) {
-                        const parsed = parseCsvSample(rawText, d);
-                        setHeaders(parsed.headers);
-                        setSampleRows(parsed.sampleRows);
-                      }
-                    }}
+                    value={amountMode}
+                    onChange={(e) =>
+                      setAmountMode(e.target.value as "signed" | "split")
+                    }
                   >
-                    <option value=",">Comma (,)</option>
-                    <option value=";">Semicolon (;)</option>
-                    <option value={"\t"}>Tab (\t)</option>
+                    <option value="signed">Single amount column</option>
+                    <option value="split">Separate Debit / Credit</option>
                   </select>
                 </label>
-              )}
-            </div>
+                {amountMode === "signed" ? (
+                  colField("Amount column", amountCol, setAmountCol, true)
+                ) : (
+                  <>
+                    {colField("Debit column", debitCol, setDebitCol, true)}
+                    {colField("Credit column", creditCol, setCreditCol, true)}
+                  </>
+                )}
+                <label>
+                  Default expense envelope
+                  <select
+                    value={defaultCategory}
+                    onChange={(e) => setDefaultCategory(e.target.value)}
+                  >
+                    <option value="">Assign during review</option>
+                    {activeCategories.map((c: Row) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
 
-            <div className="form-grid">
-              {headerFieldSelect("Date column", dateCol, setDateCol, true)}
-              {headerFieldSelect(
-                "Payee / Description column",
-                payeeCol,
-                setPayeeCol,
-                true,
-              )}
-              <label>
-                Amount representation
-                <select
-                  value={amountMode}
-                  onChange={(e) =>
-                    setAmountMode(e.target.value as "signed" | "split")
-                  }
-                >
-                  <option value="signed">Single signed amount column</option>
-                  <option value="split">Separate Debit & Credit columns</option>
-                </select>
-              </label>
-              {amountMode === "signed" ? (
-                headerFieldSelect(
-                  "Amount column",
-                  amountCol,
-                  setAmountCol,
-                  true,
-                )
-              ) : (
-                <>
-                  {headerFieldSelect(
-                    "Debit column",
-                    debitCol,
-                    setDebitCol,
-                    true,
+              <details className="collapse-box">
+                <summary>Format presets & optional columns</summary>
+                <div className="row-actions" style={{ marginBottom: 14 }}>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => applyPreset("generic")}
+                  >
+                    Standard CSV
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => applyPreset("eu")}
+                  >
+                    EU Semicolon (;)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => applyPreset("card")}
+                  >
+                    Card (+ Expense)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => applyPreset("json")}
+                  >
+                    JSON ISO
+                  </button>
+                </div>
+                <div className="form-grid">
+                  <label>
+                    Format
+                    <select
+                      value={format}
+                      onChange={(e) =>
+                        setFormat(e.target.value as "csv" | "json")
+                      }
+                    >
+                      <option value="csv">CSV / TSV</option>
+                      <option value="json">JSON</option>
+                    </select>
+                  </label>
+                  {format === "csv" && (
+                    <label>
+                      Delimiter
+                      <select
+                        value={delimiter}
+                        onChange={(e) => {
+                          const d = e.target.value as "," | ";" | "\t";
+                          setDelimiter(d);
+                          if (rawText) {
+                            const parsed = parseCsvSample(rawText, d);
+                            setHeaders(parsed.headers);
+                            setSampleRows(parsed.sampleRows);
+                          }
+                        }}
+                      >
+                        <option value=",">Comma (,)</option>
+                        <option value=";">Semicolon (;)</option>
+                        <option value={"\t"}>Tab</option>
+                      </select>
+                    </label>
                   )}
-                  {headerFieldSelect(
-                    "Credit column",
-                    creditCol,
-                    setCreditCol,
-                    true,
-                  )}
-                </>
-              )}
-              {headerFieldSelect(
-                "Category column (optional)",
-                categoryCol,
-                setCategoryCol,
-              )}
-              {headerFieldSelect(
-                "Transaction type column (optional)",
-                kindCol,
-                setKindCol,
-              )}
-              {headerFieldSelect(
-                "Stable ID column (dedup)",
-                externalCol,
-                setExternalCol,
-              )}
-              {headerFieldSelect("Memo / Notes column", memoCol, setMemoCol)}
-              {headerFieldSelect(
-                "Currency column",
-                currencyCol,
-                setCurrencyCol,
-              )}
-              <label>
-                Default expense envelope
-                <select
-                  value={defaultCategory}
-                  onChange={(e) => setDefaultCategory(e.target.value)}
-                >
-                  <option value="">Assign per-row during review</option>
-                  {activeCategories.map((c: Row) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
+                  <label>
+                    Date format
+                    <select
+                      value={dateFormat}
+                      onChange={(e) => setDateFormat(e.target.value)}
+                    >
+                      <option value="YYYY-MM-DD">YYYY-MM-DD</option>
+                      <option value="DD/MM/YYYY">DD/MM/YYYY</option>
+                      <option value="MM/DD/YYYY">MM/DD/YYYY</option>
+                      <option value="DD.MM.YYYY">DD.MM.YYYY</option>
+                      <option value="YYYY/MM/DD">YYYY/MM/DD</option>
+                      <option value="ISO">ISO timestamp</option>
+                    </select>
+                  </label>
+                  <label>
+                    Amount sign
+                    <select
+                      value={sign}
+                      onChange={(e) =>
+                        setSign(
+                          e.target.value as
+                            "negative-expense" | "positive-expense",
+                        )
+                      }
+                    >
+                      <option value="negative-expense">
+                        Negative = expense
+                      </option>
+                      <option value="positive-expense">
+                        Positive = expense
+                      </option>
+                    </select>
+                  </label>
+                  <label>
+                    Decimal
+                    <select
+                      value={decimal}
+                      onChange={(e) => setDecimal(e.target.value as "." | ",")}
+                    >
+                      <option value=".">Dot (.)</option>
+                      <option value=",">Comma (,)</option>
+                    </select>
+                  </label>
+                  <label>
+                    Thousands
+                    <select
+                      value={thousands}
+                      onChange={(e) =>
+                        setThousands(e.target.value as "," | "." | " " | "")
+                      }
+                    >
+                      <option value=",">Comma (,)</option>
+                      <option value=".">Dot (.)</option>
+                      <option value=" ">Space</option>
+                      <option value="">None</option>
+                    </select>
+                  </label>
+                  {colField("Category column", categoryCol, setCategoryCol)}
+                  {colField("Type column", kindCol, setKindCol)}
+                  {colField("External ID column", externalCol, setExternalCol)}
+                  {colField("Memo column", memoCol, setMemoCol)}
+                  {colField("Currency column", currencyCol, setCurrencyCol)}
+                </div>
+                <label className="checkbox" style={{ marginTop: 12 }}>
+                  <input
+                    type="checkbox"
+                    checked={stripCurrency}
+                    onChange={(e) => setStripCurrency(e.target.checked)}
+                  />
+                  Strip currency symbols (€, $, £, EUR, USD)
+                </label>
+              </details>
 
-            <div className="form-grid">
-              <label>
-                Date format
-                <select
-                  value={dateFormat}
-                  onChange={(e) => setDateFormat(e.target.value)}
-                >
-                  <option value="YYYY-MM-DD">YYYY-MM-DD</option>
-                  <option value="DD/MM/YYYY">DD/MM/YYYY</option>
-                  <option value="MM/DD/YYYY">MM/DD/YYYY</option>
-                  <option value="DD.MM.YYYY">DD.MM.YYYY</option>
-                  <option value="YYYY/MM/DD">YYYY/MM/DD</option>
-                  <option value="ISO">ISO timestamp (YYYY-MM-DD...)</option>
-                </select>
-              </label>
-              <label>
-                Amount sign
-                <select
-                  value={sign}
-                  onChange={(e) =>
-                    setSign(
-                      e.target.value as "negative-expense" | "positive-expense",
-                    )
-                  }
-                >
-                  <option value="negative-expense">Negative = expense</option>
-                  <option value="positive-expense">Positive = expense</option>
-                </select>
-              </label>
-              <label>
-                Decimal separator
-                <select
-                  value={decimal}
-                  onChange={(e) => setDecimal(e.target.value as "." | ",")}
-                >
-                  <option value=".">Dot (.)</option>
-                  <option value=",">Comma (,)</option>
-                </select>
-              </label>
-              <label>
-                Thousands separator
-                <select
-                  value={thousands}
-                  onChange={(e) =>
-                    setThousands(e.target.value as "," | "." | " " | "")
-                  }
-                >
-                  <option value=",">Comma (,)</option>
-                  <option value=".">Dot (.)</option>
-                  <option value=" ">Space</option>
-                  <option value="">None</option>
-                </select>
-              </label>
-            </div>
-
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={stripCurrency}
-                onChange={(e) => setStripCurrency(e.target.checked)}
-              />
-              Strip currency symbols/codes (€, $, £, EUR, USD) from amount cells
-            </label>
-
-            <div className="inline-actions">
-              <button disabled={busy || !online || !rawText}>
-                Save mapping & preview rows →
-              </button>
-            </div>
-          </form>
-        </section>
+              <div className="row-actions">
+                <button disabled={busy || !online || !rawText}>
+                  Preview rows →
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {step === 3 && review && (
-        <section className="panel">
-          <div className="panel-heading">
+        <div className="card">
+          <div className="card-head">
             <div>
-              <small className="eyebrow">
-                03 / REVIEW & CATEGORIZE EVERY ROW
-              </small>
               <h2>{review.batch.filename}</h2>
-              <p>
-                {review.batch.status === "complete"
-                  ? "Completed batch · decisions preserved"
-                  : "Review duplicates, assign envelopes, and decide every row before posting."}
-              </p>
+              {reviewStats && (
+                <span className="cell-sub">
+                  {reviewStats.total} rows · {reviewStats.ready} ready ·{" "}
+                  {reviewStats.duplicates} duplicates · {reviewStats.errors}{" "}
+                  needs attention
+                </span>
+              )}
             </div>
             <button
               type="button"
-              className="text-button"
+              className="btn-ghost btn-sm"
               onClick={() => {
                 setReview(null);
                 setStep(1);
@@ -905,59 +804,45 @@ export default function Imports({
             </button>
           </div>
 
-          {reviewStats && (
-            <div className="review-summary">
-              <span>Total: {reviewStats.total}</span>
-              <span className="positive">Ready: {reviewStats.ready}</span>
-              {reviewStats.probable > 0 && (
-                <span className="warning">
-                  Probable duplicates: {reviewStats.probable}
-                </span>
-              )}
-              {reviewStats.exact > 0 && (
-                <span className="warning">
-                  Exact ID duplicates: {reviewStats.exact}
-                </span>
-              )}
-              {reviewStats.errors > 0 && (
-                <span className="warning">
-                  Needs attention: {reviewStats.errors}
-                </span>
-              )}
-            </div>
-          )}
-
           {review.batch.status !== "complete" && (
-            <div className="bulk-toolbar">
-              <button
-                type="button"
-                className="secondary small-btn"
-                onClick={() => {
-                  const next: Record<number, string> = { ...decisions };
-                  for (const r of review.rows as Row[]) {
-                    const needsCatOnly =
-                      r.error === "Choose an expense category" &&
-                      Boolean(rowCategories[r.row_number]);
-                    if (r.duplicate === "exact" || (r.error && !needsCatOnly)) {
-                      next[r.row_number] = "skip";
-                    } else if (r.duplicate === "probable") {
-                      if (!next[r.row_number]) next[r.row_number] = "skip";
-                    } else {
-                      next[r.row_number] = "accept";
+            <div className="card-foot">
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => {
+                    const next: Record<number, string> = { ...decisions };
+                    for (const r of review.rows as Row[]) {
+                      const k = rowKinds[r.row_number] || r.parsed?.kind;
+                      const resolvedCatErr =
+                        r.error === "Choose an expense category" &&
+                        (Boolean(rowCategories[r.row_number]) ||
+                          (k === "transfer" &&
+                            Boolean(rowDestinations[r.row_number])) ||
+                          k === "income");
+                      if (
+                        r.duplicate === "exact" ||
+                        (r.error && !resolvedCatErr)
+                      ) {
+                        next[r.row_number] = "skip";
+                      } else if (r.duplicate === "probable") {
+                        if (!next[r.row_number]) next[r.row_number] = "skip";
+                      } else {
+                        next[r.row_number] = "accept";
+                      }
                     }
-                  }
-                  setDecisions(next);
-                }}
-              >
-                Auto-decide ready & skip duplicates/errors
-              </button>
-              <div className="bulk-cat">
+                    setDecisions(next);
+                  }}
+                >
+                  Auto-decide ready
+                </button>
                 <select
                   aria-label="Bulk envelope"
+                  style={{ width: "auto", padding: "5px 8px", fontSize: 12 }}
                   value={bulkCategory}
                   onChange={(e) => setBulkCategory(e.target.value)}
                 >
-                  <option value="">Bulk assign envelope…</option>
+                  <option value="">Bulk envelope…</option>
                   {activeCategories.map((c: Row) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -966,7 +851,7 @@ export default function Imports({
                 </select>
                 <button
                   type="button"
-                  className="secondary small-btn"
+                  className="btn-ghost btn-sm"
                   disabled={!bulkCategory}
                   onClick={() => {
                     const nextCats = { ...rowCategories };
@@ -992,12 +877,12 @@ export default function Imports({
             <table>
               <thead>
                 <tr>
-                  <th>ROW / DATE</th>
-                  <th>PAYEE</th>
-                  <th>TYPE & ENVELOPE</th>
-                  <th>AMOUNT</th>
-                  <th>STATUS</th>
-                  <th>DECISION</th>
+                  <th>Date</th>
+                  <th>Payee</th>
+                  <th>Envelope / Type</th>
+                  <th className="num">Amount</th>
+                  <th>Status</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -1007,29 +892,45 @@ export default function Imports({
                     rowCategories[r.row_number] ||
                     r.parsed?.splits?.[0]?.category_id ||
                     "";
+                  const currentDest = rowDestinations[r.row_number] || "";
                   const needsCat = ["expense", "refund"].includes(currentKind);
+                  const needsDest = currentKind === "transfer";
                   const catResolvedError =
                     r.error === "Choose an expense category" &&
-                    Boolean(currentCat);
-                  const effectiveError = catResolvedError ? null : r.error;
+                    (Boolean(currentCat) ||
+                      (needsDest && Boolean(currentDest)) ||
+                      currentKind === "income");
+                  const effectiveError = catResolvedError
+                    ? null
+                    : needsDest && !currentDest
+                      ? "Choose destination account"
+                      : r.error;
 
                   return (
                     <tr key={r.row_number}>
+                      <td>{r.parsed.date || "—"}</td>
                       <td>
-                        {r.row_number}
-                        <small>{r.parsed.date}</small>
+                        <span className="cell-main">
+                          {r.parsed.payee || "Unparsed row"}
+                        </span>
+                        {r.parsed.external_id && (
+                          <span className="cell-sub">
+                            {r.parsed.external_id}
+                          </span>
+                        )}
+                        {r.parsed.suggested_transfer && (
+                          <span className="cell-sub ok-text">
+                            {r.parsed.suggested_transfer.reason}
+                          </span>
+                        )}
+                        {r.parsed.duplicate_hint && (
+                          <span className="cell-sub warn-text">
+                            {r.parsed.duplicate_hint}
+                          </span>
+                        )}
                       </td>
                       <td>
-                        {r.parsed.payee || "Unparsed row"}
-                        <small>
-                          {r.parsed.external_id || "No stable source ID"}
-                          {r.parsed.source_category
-                            ? ` · Source cat: ${r.parsed.source_category}`
-                            : ""}
-                        </small>
-                      </td>
-                      <td>
-                        <div className="inline-cell-controls">
+                        <div className="inline-controls">
                           <select
                             aria-label={"Type for row " + r.row_number}
                             disabled={
@@ -1047,6 +948,9 @@ export default function Imports({
                             <option value="expense">Expense</option>
                             <option value="income">Income</option>
                             <option value="refund">Refund</option>
+                            {activeAccounts.length >= 2 && (
+                              <option value="transfer">Transfer</option>
+                            )}
                           </select>
                           {needsCat && (
                             <select
@@ -1068,23 +972,52 @@ export default function Imports({
                               ))}
                             </select>
                           )}
+                          {needsDest && (
+                            <select
+                              aria-label={"Destination for row " + r.row_number}
+                              disabled={review.batch.status === "complete"}
+                              value={currentDest}
+                              onChange={(e) =>
+                                setRowDestinations({
+                                  ...rowDestinations,
+                                  [r.row_number]: e.target.value,
+                                })
+                              }
+                            >
+                              <option value="">To account…</option>
+                              {activeAccounts
+                                .filter(
+                                  (a: Row) => a.id !== review.batch.account_id,
+                                )
+                                .map((a: Row) => (
+                                  <option key={a.id} value={a.id}>
+                                    → {a.name}
+                                  </option>
+                                ))}
+                            </select>
+                          )}
                         </div>
                       </td>
-                      <td>
-                        {currentKind === "expense" ? "−" : "＋"}
+                      <td className="num">
+                        {currentKind === "expense"
+                          ? "−"
+                          : currentKind === "transfer"
+                            ? "⇄ "
+                            : "+"}
                         {fmt(r.parsed.amount || 0)}
                       </td>
-                      <td
-                        className={
-                          effectiveError || r.duplicate ? "warning" : ""
-                        }
-                      >
-                        {effectiveError ||
-                          (r.duplicate === "exact"
-                            ? "Exact source ID duplicate"
-                            : r.duplicate === "probable"
-                              ? "Probable duplicate"
-                              : "Ready")}
+                      <td>
+                        {effectiveError ? (
+                          <span className="pill warn">{effectiveError}</span>
+                        ) : r.duplicate === "exact" ? (
+                          <span className="pill bad">Exact duplicate</span>
+                        ) : r.duplicate === "probable" ? (
+                          <span className="pill warn">Probable duplicate</span>
+                        ) : currentKind === "transfer" ? (
+                          <span className="pill ok">Transfer</span>
+                        ) : (
+                          <span className="pill ok">Ready</span>
+                        )}
                       </td>
                       <td>
                         <select
@@ -1098,7 +1031,7 @@ export default function Imports({
                             })
                           }
                         >
-                          <option value="">Review…</option>
+                          <option value="">Choose…</option>
                           {!effectiveError && r.duplicate !== "exact" && (
                             <option
                               value={
@@ -1112,7 +1045,7 @@ export default function Imports({
                                 : "Accept"}
                             </option>
                           )}
-                          <option value="skip">Skip explicitly</option>
+                          <option value="skip">Skip</option>
                         </select>
                       </td>
                     </tr>
@@ -1123,10 +1056,8 @@ export default function Imports({
           </div>
 
           {review.batch.status !== "complete" && (
-            <div className="panel-footer">
-              <span>
-                All accepted rows post atomically inside one SQLite transaction.
-              </span>
+            <div className="card-foot">
+              <span>All accepted rows post atomically.</span>
               <button
                 disabled={
                   busy ||
@@ -1142,6 +1073,7 @@ export default function Imports({
                       const cat =
                         rowCategories[r.row_number] ||
                         r.parsed?.splits?.[0]?.category_id;
+                      const dest = rowDestinations[r.row_number];
                       return {
                         row_number: r.row_number,
                         decision,
@@ -1151,15 +1083,16 @@ export default function Imports({
                         cat
                           ? { category_id: cat }
                           : {}),
+                        ...(decision !== "skip" && kind === "transfer" && dest
+                          ? { destination_id: dest }
+                          : {}),
                       };
                     }),
                   })
                     .then(async () => {
                       await refresh();
                       await loadReviewBatch(review.batch.id);
-                      setNotice(
-                        "Import committed. Decisions and provenance saved.",
-                      );
+                      setNotice("Import committed.");
                     })
                     .catch((e) => setError((e as Error).message));
                 }}
@@ -1168,39 +1101,39 @@ export default function Imports({
               </button>
             </div>
           )}
-        </section>
+        </div>
       )}
 
-      <section className="panel">
-        <div className="panel-heading">
-          <h2>Import history</h2>
-        </div>
-        {data.batches.length ? (
-          data.batches.map((r: Row) => (
-            <button
-              className="history-row"
-              key={r.id}
-              onClick={() => {
-                loadReviewBatch(r.id).catch((e) =>
-                  setError((e as Error).message),
-                );
-              }}
-            >
-              <b>
-                {r.filename}
-                <small>
-                  {r.row_count} rows · {r.accepted_count} posted
-                </small>
-              </b>
-              <span>{new Date(r.created_at).toLocaleString()}</span>
-              <span className="balance-pill">{r.status}</span>
-              <span>Review →</span>
-            </button>
-          ))
-        ) : (
-          <div className="empty">Your import history will appear here.</div>
-        )}
-      </section>
+      {data.batches.length > 0 && (
+        <details className="collapse-box">
+          <summary>Import history ({data.batches.length})</summary>
+          {data.batches.map((r: Row) => (
+            <div className="list-row" key={r.id}>
+              <div>
+                <span className="cell-main">{r.filename}</span>
+                <span className="cell-sub">
+                  {r.accepted_count}/{r.row_count} posted ·{" "}
+                  {new Date(r.created_at).toLocaleDateString()}
+                </span>
+              </div>
+              <div className="row-actions">
+                <span className="pill">{r.status}</span>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() =>
+                    loadReviewBatch(r.id).catch((e) =>
+                      setError((e as Error).message),
+                    )
+                  }
+                >
+                  Open
+                </button>
+              </div>
+            </div>
+          ))}
+        </details>
+      )}
     </>
   );
 }

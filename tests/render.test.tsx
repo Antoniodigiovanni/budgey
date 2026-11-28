@@ -28,12 +28,13 @@ test("empty production household renders real zero balances and onboarding actio
       }}
     />,
   );
-  assert.match(html, /What are you making room for/);
+  assert.match(html, /No envelopes yet/);
   assert.match(html, /Create an envelope/);
-  assert.match(html, /Add a transaction/);
+  assert.match(html, /Add transaction/);
   assert.match(html, /€0\.00/);
   assert.doesNotMatch(html, /DEVELOPMENT DEMO|The corner market|Sunday coffee/);
   assert.match(html, /aria-current="page"/);
+  assert.match(html, /Switch to dark mode/);
 });
 
 test("new Accounting, Projections, and Imports components render cleanly", () => {
@@ -61,7 +62,7 @@ test("new Accounting, Projections, and Imports components render cleanly", () =>
   const accountingHtml = renderToStaticMarkup(
     <Accounting data={sampleData} today="2026-01-15" fmt={fmt} />,
   );
-  assert.match(accountingHtml, /INCOME STATEMENT/);
+  assert.match(accountingHtml, /Net Surplus/);
 
   const projectionsHtml = renderToStaticMarkup(
     <Projections
@@ -72,7 +73,9 @@ test("new Accounting, Projections, and Imports components render cleanly", () =>
       fmt={fmt}
     />,
   );
-  assert.match(projectionsHtml, /SAVINGS SIMULATOR/);
+  assert.match(projectionsHtml, /Projected in 36 mo/);
+  assert.match(projectionsHtml, /var\(--text\)/);
+  assert.doesNotMatch(projectionsHtml, /#111827|#eceef2/);
 
   const importsHtml = renderToStaticMarkup(
     <Imports
@@ -86,5 +89,5 @@ test("new Accounting, Projections, and Imports components render cleanly", () =>
       setNotice={() => undefined}
     />,
   );
-  assert.match(importsHtml, /LOAD FROM ANY SOURCE/);
+  assert.match(importsHtml, /Import transactions/);
 });

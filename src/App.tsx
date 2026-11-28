@@ -4,6 +4,13 @@ import Projections from "./ProjectionsView";
 import Accounting from "./AccountingView";
 import React, { useEffect, useState, useRef, useMemo } from "react";
 import { calculate } from "./budget";
+import {
+  applyTheme,
+  getEffectiveTheme,
+  getStoredTheme,
+  syncMetaThemeColor,
+  type Theme,
+} from "./theme";
 
 type Row = Record<string, any>;
 
@@ -56,6 +63,53 @@ async function api(path: string, body?: unknown) {
   return d;
 }
 
+function NavIcon({ name }: { name: string }) {
+  const props = {
+    width: 16,
+    height: 16,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
+  if (name === "Budget")
+    return (
+      <svg {...props}>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M3 10h18" />
+      </svg>
+    );
+  if (name === "Activity")
+    return (
+      <svg {...props}>
+        <path d="M4 7h16M4 12h16M4 17h10" />
+      </svg>
+    );
+  if (name === "Accounts")
+    return (
+      <svg {...props}>
+        <rect x="2" y="5" width="20" height="14" rx="2" />
+        <path d="M2 10h20" />
+      </svg>
+    );
+  if (name === "Savings")
+    return (
+      <svg {...props}>
+        <path d="M3 17l6-6 4 4 8-8" />
+        <path d="M17 7h4v4" />
+      </svg>
+    );
+  return (
+    <svg {...props}>
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+    </svg>
+  );
+}
+
 export default function App({
   initialData = null,
 }: {
@@ -67,7 +121,13 @@ export default function App({
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
-    [tab, setTab] = useState("Overview"),
+    [tab, setTab] = useState<
+      "Budget" | "Activity" | "Accounts" | "Savings" | "Books"
+    >("Budget"),
+    [activitySub, setActivitySub] = useState<"list" | "import">("list"),
+    [booksSub, setBooksSub] = useState<
+      "pnl" | "balance" | "investments" | "ledger" | "backup"
+    >("pnl"),
     [month, setMonth] = useState(today.slice(0, 7)),
     [annual, setAnnual] = useState(false),
     [modal, setModal] = useState(""),
@@ -83,11 +143,15 @@ export default function App({
       "compare",
     ),
     [online, setOnline] = useState(navigator.onLine ?? true),
-    [auditRows, setAuditRows] = useState<Row[]>([]);
+    [auditRows, setAuditRows] = useState<Row[]>([]),
+    [quickAmount, setQuickAmount] = useState(""),
+    [quickPayee, setQuickPayee] = useState(""),
+    [quickCategory, setQuickCategory] = useState(""),
+    [quickAccount, setQuickAccount] = useState(""),
+    [theme, setTheme] = useState<Theme>(() => getEffectiveTheme());
 
   // Activity filters
   const [filterAccount, setFilterAccount] = useState(""),
-    [filterAccountType, setFilterAccountType] = useState(""),
     [filterKind, setFilterKind] = useState(""),
     [filterCategory, setFilterCategory] = useState(""),
     [filterQuery, setFilterQuery] = useState("");
@@ -146,6 +210,66 @@ export default function App({
   };
 
   useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => {
+      if (!getStoredTheme()) {
+        const next: Theme = e.matches ? "dark" : "light";
+        setTheme(next);
+        syncMetaThemeColor(next);
+      }
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  const toggleTheme = () =>
+    setTheme(applyTheme(theme === "dark" ? "light" : "dark"));
+
+  const themeLabel =
+    theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  const themeButton = (
+    <button
+      type="button"
+      className="btn-text icon-btn"
+      onClick={toggleTheme}
+      aria-label={themeLabel}
+      title={themeLabel}
+    >
+      {theme === "dark" ? (
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+        </svg>
+      ) : (
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+        </svg>
+      )}
+    </button>
+  );
+
+  useEffect(() => {
     if (initialData) return;
     refresh().catch((e) => setError(e.message));
     const on = () => setOnline(navigator.onLine);
@@ -163,7 +287,7 @@ export default function App({
     setBusy(true);
     setError("");
     try {
-      if (!online) throw Error("Reconnect before making financial changes");
+      if (!online) throw Error("Reconnect before making changes");
       await fn();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Request failed");
@@ -176,7 +300,7 @@ export default function App({
     run(async () => {
       await api(path, body);
       setModal("");
-      setNotice("Saved. Your budget is up to date.");
+      setNotice("Saved.");
       await refresh();
     });
 
@@ -223,7 +347,7 @@ export default function App({
     </label>
   );
 
-  const categorySelect = (name = "category_id", label = "Category") => (
+  const categorySelect = (name = "category_id", label = "Envelope") => (
     <label>
       {label}
       <select name={name} required>
@@ -263,9 +387,6 @@ export default function App({
 
   const filteredTransactions = useMemo(() => {
     const list = (data?.transactions || []) as Row[];
-    const accountMap = new Map<string, Row>(
-      (data?.accounts || []).map((a: Row) => [a.id, a]),
-    );
     const q = filterQuery.trim().toLowerCase();
     return list.filter((t) => {
       if (filterAccount) {
@@ -273,10 +394,6 @@ export default function App({
           t.source_account === filterAccount ||
           t.entries?.some((e: Row) => e.account_id === filterAccount);
         if (!hasEntry) return false;
-      }
-      if (filterAccountType) {
-        const acct = accountMap.get(t.source_account);
-        if (acct?.type !== filterAccountType) return false;
       }
       if (filterKind && t.kind !== filterKind) return false;
       if (filterCategory) {
@@ -294,9 +411,7 @@ export default function App({
     });
   }, [
     data?.transactions,
-    data?.accounts,
     filterAccount,
-    filterAccountType,
     filterKind,
     filterCategory,
     filterQuery,
@@ -304,132 +419,138 @@ export default function App({
 
   if (authRequired) {
     return (
-      <main className="welcome">
-        <div className="brand">
-          b<span>budgey</span>
-        </div>
-        <small>PRIVATE HOUSEHOLD LEDGER</small>
-        <h1>Unlock your budget.</h1>
-        <p>Enter your instance passphrase to access your household finances.</p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            run(async () => {
-              const r = await fetch("/api/auth/login", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ password: passphrase }),
+      <main className="auth-shell">
+        <div className="auth-card">
+          <div className="auth-head">
+            <div className="brand" style={{ padding: 0 }}>
+              <span className="brand-mark">b</span>
+              <span>Budgey</span>
+            </div>
+            {themeButton}
+          </div>
+          <div>
+            <h1>Unlock household</h1>
+            <p>Enter your passphrase to continue.</p>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(async () => {
+                const r = await fetch("/api/auth/login", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ password: passphrase }),
+                });
+                const d = await r.json();
+                if (!r.ok) throw Error(d.error || "Invalid passphrase");
+                setPassphrase("");
+                await refresh();
               });
-              const d = await r.json();
-              if (!r.ok) throw Error(d.error || "Sign-in failed");
-              setPassphrase("");
-              await refresh();
-            });
-          }}
-        >
-          <label>
-            Passphrase
-            <input
-              type="password"
-              value={passphrase}
-              onChange={(e) => setPassphrase(e.target.value)}
-              required
-              autoFocus
-            />
-          </label>
-          <button disabled={busy}>Unlock Budgey →</button>
-          {error && (
-            <p role="alert" className="error">
-              {error}
-            </p>
-          )}
-        </form>
+            }}
+          >
+            <label>
+              Passphrase
+              <input
+                type="password"
+                value={passphrase}
+                onChange={(e) => setPassphrase(e.target.value)}
+                required
+                autoFocus
+              />
+            </label>
+            <button disabled={busy}>Unlock</button>
+            {error && (
+              <p role="alert" className="bad-text hint">
+                {error}
+              </p>
+            )}
+          </form>
+        </div>
       </main>
     );
   }
 
   if (!data)
     return (
-      <main className="loading">
-        <div className="brand">
-          b<span>budgey</span>
+      <main className="auth-shell">
+        <div className="auth-card">
+          <div className="auth-head">
+            <div className="brand" style={{ padding: 0 }}>
+              <span className="brand-mark">b</span>
+              <span>Budgey</span>
+            </div>
+            {themeButton}
+          </div>
+          <h1>{error ? "Unavailable" : "Loading…"}</h1>
+          {error && <p className="bad-text">{error}</p>}
+          <button onClick={() => run(refresh)}>Retry</button>
         </div>
-        <h1>{error ? "Your budget is unavailable" : "Opening your budget…"}</h1>
-        <p>{error || "A little clarity is on its way."}</p>
-        <button onClick={() => run(refresh)}>Try again</button>
       </main>
     );
 
   if (!data.household)
     return (
-      <main className="welcome">
-        <div className="brand">
-          b<span>budgey</span>
+      <main className="auth-shell">
+        <div className="auth-card">
+          <div className="auth-head">
+            <div className="brand" style={{ padding: 0 }}>
+              <span className="brand-mark">b</span>
+              <span>Budgey</span>
+            </div>
+            {themeButton}
+          </div>
+          <div>
+            <h1>Create your budget</h1>
+            <p>Set up your household workspace.</p>
+          </div>
+          <form
+            onSubmit={submit((f) =>
+              save("/setup", {
+                name: f.get("name"),
+                currency: f.get("currency"),
+                timezone: f.get("timezone"),
+                starting_funds: toMinor(f.get("starting_funds")),
+              }),
+            )}
+          >
+            {field("Household name", "name", "text", "Home")}
+            <div className="form-grid">
+              <label>
+                Currency
+                <select name="currency">
+                  {["EUR", "USD", "GBP", "CHF", "CAD", "AUD"].map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              {field("Starting funds", "starting_funds", "number", "0")}
+            </div>
+            {field(
+              "Timezone",
+              "timezone",
+              "text",
+              Intl.DateTimeFormat().resolvedOptions().timeZone,
+            )}
+            <button disabled={busy || !online}>Continue</button>
+            {error && (
+              <p role="alert" className="bad-text hint">
+                {error}
+              </p>
+            )}
+          </form>
         </div>
-        <small>A LITTLE INTENTION. A LOT MORE CLARITY.</small>
-        <h1>
-          Make room for
-          <br />
-          what matters.
-        </h1>
-        <p>
-          Give your money a purpose. Start your private household budget, one
-          envelope at a time.
-        </p>
-        <form
-          onSubmit={submit((f) =>
-            save("/setup", {
-              name: f.get("name"),
-              currency: f.get("currency"),
-              timezone: f.get("timezone"),
-              starting_funds: toMinor(f.get("starting_funds")),
-            }),
-          )}
-        >
-          {field("Household name", "name", "text", "Our household")}
-          <label>
-            Base currency
-            <select name="currency">
-              {["EUR", "USD", "GBP", "CHF", "CAD", "AUD"].map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          </label>
-          {field(
-            "Timezone",
-            "timezone",
-            "text",
-            Intl.DateTimeFormat().resolvedOptions().timeZone,
-          )}
-          {field(
-            "Starting budget funds (separate from account balances)",
-            "starting_funds",
-            "number",
-            "0",
-          )}
-          <p className="hint">
-            This is the money you want available to assign today. Account
-            opening balances are recorded separately.
-          </p>
-          <button disabled={busy || !online}>Create my budget →</button>
-          {error && (
-            <p role="alert" className="error">
-              {error}
-            </p>
-          )}
-        </form>
       </main>
     );
 
   const b = calculate(data as any, month);
   const year = Number(month.slice(0, 4));
   const tx = data.transactions as Row[];
-  const monthLabel = new Date(month + "-15T12:00:00").toLocaleDateString(
-    undefined,
-    { month: "long", year: "numeric" },
-  );
+  const activeTx = tx.filter((t) => !t.voided);
 
   const activeAccounts = (data.accounts as Row[]).filter((a) => !a.archived);
+  const activeCategories = (data.categories as Row[]).filter(
+    (c) => !c.archived,
+  );
   const bankAndCashTotal = activeAccounts
     .filter((a) => ["checking", "savings", "cash"].includes(a.type))
     .reduce((s, a) => s + Number(a.balance || 0), 0);
@@ -443,31 +564,38 @@ export default function App({
     (s, a) => s + Number(a.balance || 0),
     0,
   );
-  const firstCashAccount = activeAccounts.find((a) => a.type === "cash");
-  const firstCheckingAccount = activeAccounts.find(
-    (a) => a.type === "checking" || a.type === "savings",
+  const installmentPlans = ((data.installments || []) as Row[]).filter(
+    (p) => !p.archived,
   );
+  const totalInstallmentsOwed = installmentPlans.reduce(
+    (s, p) => s + Number(p.remaining_amount || 0),
+    0,
+  );
+  const unpaidInMonth = installmentPlans.flatMap((p) =>
+    (p.payments || []).filter(
+      (pay: Row) => !pay.paid && String(pay.due_date).startsWith(month),
+    ),
+  );
+  const effectiveQuickAccount =
+    quickAccount && activeAccounts.some((a) => a.id === quickAccount)
+      ? quickAccount
+      : activeAccounts[0]?.id || "";
+  const effectiveQuickCategory =
+    quickCategory && activeCategories.some((c) => c.id === quickCategory)
+      ? quickCategory
+      : activeCategories[0]?.id || "";
 
   return (
     <div className="app">
       <aside inert={!!modal}>
         <a className="brand" href="/">
-          b<span>budgey</span>
-          <i>HOUSEHOLD BUDGET</i>
+          <span className="brand-mark">b</span>
+          <span>Budgey</span>
         </a>
         <nav>
-          {[
-            ["Overview", "◫"],
-            ["Envelopes", "▤"],
-            ["Activity", "⇄"],
-            ["Accounts", "▣"],
-            ["Projections", "↗"],
-            ["Accounting", "∑"],
-            ["Balance sheet", "◇"],
-            ["Investments", "◈"],
-            ["Imports", "↥"],
-            ["Reports", "◴"],
-          ].map(([name, icon]) => (
+          {(
+            ["Budget", "Activity", "Accounts", "Savings", "Books"] as const
+          ).map((name) => (
             <button
               aria-current={tab === name ? "page" : undefined}
               className={tab === name ? "active" : ""}
@@ -477,37 +605,21 @@ export default function App({
                 setNotice("");
               }}
             >
-              <span aria-hidden="true">{icon}</span>
-              {name}
+              <NavIcon name={name} />
+              <span>{name}</span>
             </button>
           ))}
         </nav>
-        <div className="sidebar-note">
-          <span className="status-dot" /> Private by design
-          <p>
-            Your money. Your home.
-            <br />A calmer way to budget.
-          </p>
-        </div>
-        <div className="household">
-          <b>{data.household.name.slice(0, 1).toUpperCase()}</b>
+        <div className="sidebar-foot">
           <div>
-            {data.household.name}
-            <small>{currency} · SQLite workspace</small>
+            <strong>{data.household.name}</strong>
+            <small>{currency}</small>
           </div>
-        </div>
-      </aside>
-
-      <main inert={!!modal}>
-        <header>
-          <div className="breadcrumb">
-            Your household <span>/</span> {tab}
-          </div>
-          <div className="top-actions">
-            <span className="privacy">● Self-hosted & private</span>
+          <div className="row-actions" style={{ gap: 4 }}>
+            {themeButton}
             {data.authMode === "password" && (
               <button
-                className="secondary small-btn"
+                className="btn-ghost btn-sm"
                 onClick={() =>
                   fetch("/api/auth/logout", { method: "POST" }).then(() => {
                     setAuthRequired(true);
@@ -518,239 +630,265 @@ export default function App({
                 Lock
               </button>
             )}
-            <button
-              className="avatar"
-              aria-label="Household details"
-              onClick={() =>
-                setNotice(
-                  `Currency: ${currency} · Timezone: ${data.household.timezone}`,
-                )
-              }
-            >
-              {data.household.name.slice(0, 1)}
-            </button>
           </div>
-        </header>
+        </div>
+      </aside>
 
-        <div className="content">
-          {data.household.demo && (
-            <div className="banner">
-              DEVELOPMENT DEMO · These are fictional financial records.
+      <main inert={!!modal}>
+        <div className="workspace">
+          <div className="mobile-bar">
+            <a className="brand" href="/" style={{ padding: 0 }}>
+              <span className="brand-mark">b</span>
+              <span>Budgey</span>
+            </a>
+            <div className="row-actions" style={{ gap: 6 }}>
+              {themeButton}
+              {data.authMode === "password" && (
+                <button
+                  className="btn-ghost btn-sm"
+                  onClick={() =>
+                    fetch("/api/auth/logout", { method: "POST" }).then(() => {
+                      setAuthRequired(true);
+                      setData(null);
+                    })
+                  }
+                >
+                  Lock
+                </button>
+              )}
             </div>
+          </div>
+          {data.household.demo && (
+            <div className="alert warn">Demo mode · Fictional records</div>
           )}
           {!online && (
-            <div className="banner" role="status">
-              You’re offline. Reconnect to view current balances and make
-              changes.
+            <div className="alert warn" role="status">
+              Offline · Reconnect to save changes
             </div>
           )}
           {error && (
-            <div className="error" role="alert">
-              {error}
-              <button className="text-button" onClick={() => setError("")}>
+            <div className="alert err" role="alert">
+              <span>{error}</span>
+              <button className="btn-text" onClick={() => setError("")}>
                 Dismiss
               </button>
             </div>
           )}
           {notice && (
-            <div className="notice" role="status">
-              {notice}
-              <button className="text-button" onClick={() => setNotice("")}>
+            <div className="alert ok" role="status">
+              <span>{notice}</span>
+              <button className="btn-text" onClick={() => setNotice("")}>
                 Dismiss
               </button>
             </div>
           )}
 
-          {["Balance sheet", "Investments"].includes(tab) && (
-            <Wealth
-              tab={tab}
-              today={currentDate}
-              currency={currency}
-              api={api}
-              online={online}
-            />
-          )}
-
-          {!["Balance sheet", "Investments"].includes(tab) && (
-            <div className="page-title">
-              <div>
-                <small className="eyebrow">A PLACE FOR EVERY PENNY</small>
-                <h1>
-                  {tab === "Overview"
-                    ? "A little more peace of mind."
-                    : tab === "Envelopes"
-                      ? "Plan for what matters."
-                      : tab === "Activity"
-                        ? "Life, in transactions."
-                        : tab === "Accounts"
-                          ? "Your money, together."
-                          : tab === "Projections"
-                            ? "See where savings lead."
-                            : tab === "Accounting"
-                              ? "Balanced books, zero guesswork."
-                              : tab === "Imports"
-                                ? "Bring your activity home."
-                                : "See the bigger picture."}
-                </h1>
-                <p>
-                  {tab === "Overview"
-                    ? "Know where you stand. Choose where you’re going."
-                    : tab === "Imports"
-                      ? "Load from any CSV or JSON source. Map fields once and review every row."
-                      : tab === "Projections"
-                        ? "Model compounding growth, inflation, and milestone savings goals."
-                        : tab === "Accounting"
-                          ? "Double-entry journal, trial balance, income statement, and SQLite backup."
-                          : "Small decisions today. More possibilities tomorrow."}
-                </p>
-              </div>
-              <button
-                disabled={busy || !online}
-                onClick={() => open("transaction")}
-              >
-                ＋ Add transaction
-              </button>
-            </div>
-          )}
-
-          {["Overview", "Envelopes", "Reports"].includes(tab) && (
-            <div className="period">
-              <div className="segmented">
-                <button
-                  className={!annual ? "chosen" : ""}
-                  onClick={() => setAnnual(false)}
-                >
-                  Monthly
-                </button>
-                <button
-                  className={annual ? "chosen" : ""}
-                  onClick={() => setAnnual(true)}
-                >
-                  Annual
-                </button>
-              </div>
-              <label className="month-picker">
-                <span>{annual ? "Budget year" : "Budget month"}</span>
-                <input
-                  aria-label="Budget month"
-                  type="month"
-                  min="2000-01"
-                  max="2200-12"
-                  value={month}
-                  onChange={(e) =>
-                    setMonth(e.target.value || today.slice(0, 7))
-                  }
-                />
-              </label>
-              <span className="period-note">
-                {annual
-                  ? `${year} · Targets guide, never limit.`
-                  : monthLabel + " · Make it intentional."}
-              </span>
-            </div>
-          )}
-
-          {["Overview", "Envelopes"].includes(tab) && (
+          {tab === "Budget" && (
             <>
-              <section className="stats">
-                <article className="hero-stat">
-                  <small>
-                    AVAILABLE TO ASSIGN <span>↗</span>
-                  </small>
-                  <h2>{fmt(b.unassigned)}</h2>
-                  <p>
-                    {b.unassigned < 0
-                      ? "Assigned beyond your available funds"
-                      : "Ready for a little direction"}
-                  </p>
-                  <button
-                    onClick={() => open("allocation")}
-                    disabled={!data.categories.length}
-                  >
-                    Assign money <span>→</span>
-                  </button>
-                </article>
-                <article>
-                  <small>
-                    {annual ? "PLANNED THIS YEAR" : "ASSIGNED THIS MONTH"}
-                  </small>
-                  <h2>
-                    {fmt(
-                      annual
-                        ? b.categories.reduce((n, c) => n + c.planned, 0)
-                        : b.assigned,
-                    )}
-                  </h2>
-                  <p>Every envelope has a purpose</p>
-                  <div className="stat-foot">
-                    <span className="dot green" />
-                    {b.categories.length} envelopes, each with a purpose
+              <div className="topbar">
+                <div className="topbar-left">
+                  <h1>Budget</h1>
+                  <div className="seg">
+                    <button
+                      className={!annual ? "active" : ""}
+                      onClick={() => setAnnual(false)}
+                    >
+                      Monthly
+                    </button>
+                    <button
+                      className={annual ? "active" : ""}
+                      onClick={() => setAnnual(true)}
+                    >
+                      Annual
+                    </button>
                   </div>
+                  <input
+                    aria-label="Budget month"
+                    className="month-input"
+                    type="month"
+                    min="2000-01"
+                    max="2200-12"
+                    value={month}
+                    onChange={(e) =>
+                      setMonth(e.target.value || today.slice(0, 7))
+                    }
+                  />
+                </div>
+                <button
+                  disabled={busy || !online}
+                  onClick={() => open("transaction")}
+                >
+                  + Add transaction
+                </button>
+              </div>
+
+              <section className="metrics">
+                <article className="metric">
+                  <div className="metric-head">
+                    <span className="metric-label">Unassigned</span>
+                    <button
+                      className="btn-ghost btn-sm"
+                      onClick={() => open("allocation")}
+                      disabled={!data.categories.length}
+                    >
+                      Assign
+                    </button>
+                  </div>
+                  <strong
+                    className={`metric-val ${b.unassigned < 0 ? "bad-text" : ""}`}
+                  >
+                    {fmt(b.unassigned)}
+                  </strong>
                 </article>
-                <article>
-                  <small>
-                    {annual ? "SPENT THIS YEAR" : "SPENT THIS MONTH"}
-                  </small>
-                  <h2>
+                <article className="metric">
+                  <span className="metric-label">
+                    {annual ? `Spent (${year})` : "Spent"}
+                  </span>
+                  <strong className="metric-val">
                     {fmt(
                       annual
                         ? b.categories.reduce((n, c) => n + c.actual, 0)
                         : b.spent,
                     )}
-                  </h2>
-                  <p>Expenses, less your refunds</p>
-                  <div className="stat-foot">
-                    <span className="dot peach" /> Transfers excluded
-                  </div>
+                  </strong>
+                  <span className="metric-sub">
+                    Assigned{" "}
+                    {fmt(
+                      annual
+                        ? b.categories.reduce((n, c) => n + c.planned, 0)
+                        : b.assigned,
+                    )}
+                  </span>
                 </article>
-                <article>
-                  <small>IN YOUR ENVELOPES</small>
-                  <h2 className={b.available < 0 ? "negative" : ""}>
+                <article className="metric">
+                  <span className="metric-label">Available</span>
+                  <strong
+                    className={`metric-val ${b.available < 0 ? "bad-text" : ""}`}
+                  >
                     {fmt(b.available)}
-                  </h2>
-                  <p>Available through {monthLabel}</p>
-                  <div className="stat-foot">
-                    <span className="dot green" /> Balances carry where enabled
-                  </div>
+                  </strong>
+                  <span className="metric-sub">
+                    {b.categories.length} envelopes
+                  </span>
                 </article>
               </section>
 
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>
-                      Your envelopes{" "}
-                      <span className="count">{b.categories.length}</span>
-                    </h2>
-                    <p>A little structure for the life you want to live.</p>
-                  </div>
-                  <div className="inline-actions">
+              {activeAccounts.length > 0 && activeCategories.length > 0 && (
+                <section className="card">
+                  <form
+                    className="quick-add"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      run(async () => {
+                        const amount = toMinor(quickAmount);
+                        await api("/transactions", {
+                          kind: "expense",
+                          date: currentDate,
+                          payee: quickPayee.trim(),
+                          memo: "",
+                          amount,
+                          account_id: effectiveQuickAccount,
+                          splits: [
+                            { category_id: effectiveQuickCategory, amount },
+                          ],
+                        });
+                        setQuickAmount("");
+                        setQuickPayee("");
+                        setNotice("Expense added.");
+                        await refresh();
+                      });
+                    }}
+                  >
+                    <input
+                      aria-label="Quick expense amount"
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      placeholder="0.00"
+                      value={quickAmount}
+                      onChange={(e) => setQuickAmount(e.target.value)}
+                      required
+                    />
+                    <input
+                      aria-label="Quick expense payee"
+                      type="text"
+                      placeholder="Quick expense (e.g. Coffee, Groceries)…"
+                      value={quickPayee}
+                      onChange={(e) => setQuickPayee(e.target.value)}
+                      required
+                    />
+                    <select
+                      aria-label="Quick expense envelope"
+                      value={effectiveQuickCategory}
+                      onChange={(e) => setQuickCategory(e.target.value)}
+                    >
+                      {activeCategories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Quick expense account"
+                      value={effectiveQuickAccount}
+                      onChange={(e) => setQuickAccount(e.target.value)}
+                    >
+                      {activeAccounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button disabled={busy || !online}>Add</button>
+                  </form>
+                </section>
+              )}
+
+              {unpaidInMonth.length > 0 && (
+                <div className="alert warn">
+                  <span>
+                    {unpaidInMonth.length} installment(s) due in {month} (
+                    {fmt(
+                      unpaidInMonth.reduce((s, p) => s + Number(p.amount), 0),
+                    )}
+                    )
+                  </span>
+                  <button
+                    className="btn-text btn-sm"
+                    onClick={() => setTab("Accounts")}
+                  >
+                    Review →
+                  </button>
+                </div>
+              )}
+
+              <section className="card">
+                <div className="card-head">
+                  <h2>Envelopes</h2>
+                  <div className="row-actions">
                     {b.categories.length >= 2 && (
                       <button
-                        className="secondary"
+                        className="btn-ghost btn-sm"
                         onClick={() => open("move")}
                       >
-                        ⇄ Move funds
+                        Move
                       </button>
                     )}
                     <button
-                      className="secondary"
+                      className="btn-ghost btn-sm"
                       onClick={() => open("category")}
                     >
-                      ＋ New category
+                      + Envelope
                     </button>
                   </div>
                 </div>
+
                 {!b.categories.length ? (
                   <div className="empty">
-                    <span>▤</span>
-                    <h3>What are you making room for?</h3>
-                    <p>
-                      Add your first category, then give it a target and some
-                      funds.
-                    </p>
+                    <h3>No envelopes yet</h3>
+                    <p>Create your first category to start assigning funds.</p>
                     <button
-                      className="secondary"
+                      className="btn-ghost"
                       onClick={() => open("category")}
                     >
                       Create an envelope
@@ -758,88 +896,68 @@ export default function App({
                   </div>
                 ) : (
                   <div className="table-scroll">
-                    <table className="envelope-table">
+                    <table>
                       <thead>
                         <tr>
-                          <th>ENVELOPE</th>
-                          <th>{annual ? "ANNUAL TARGET" : "STARTING"}</th>
-                          <th>{annual ? "PLANNED" : "ASSIGNED"}</th>
-                          <th>{annual ? "ACTUAL SPENDING" : "SPENT"}</th>
-                          <th>AVAILABLE</th>
+                          <th>Envelope</th>
+                          <th className="num">
+                            {annual ? "Planned" : "Assigned"}
+                          </th>
+                          <th className="num">Spent</th>
+                          <th className="num">Available</th>
                           <th />
                         </tr>
                       </thead>
                       <tbody>
-                        {b.categories.map((c, i) => (
+                        {b.categories.map((c) => (
                           <tr key={c.id}>
                             <td>
-                              <div className="category-cell">
-                                <span
-                                  className={"category-icon color-" + (i % 5)}
-                                >
-                                  {["⌂", "◒", "✦", "↗", "♡"][i % 5]}
-                                </span>
-                                <div>
-                                  <b>{c.name}</b>
-                                  <small>
-                                    {c.rollover
-                                      ? "Rolls forward"
-                                      : "Resets each month"}{" "}
-                                    · {fmt(c.target)} annual target
-                                  </small>
-                                  {c.warnings.length > 0 && (
-                                    <small className="warning">
-                                      {c.warnings.join(" · ")}
-                                    </small>
-                                  )}
-                                </div>
-                              </div>
+                              <span className="cell-main">{c.name}</span>
+                              <span className="cell-sub">
+                                {c.rollover ? "Rollover" : "Resets"} · Target{" "}
+                                {fmt(c.target)}
+                              </span>
                             </td>
-                            <td>{fmt(annual ? c.target : c.start)}</td>
-                            <td>
+                            <td className="num">
                               <button
-                                className="amount-button"
+                                className="btn-ghost btn-sm"
                                 onClick={() =>
                                   open(annual ? "target" : "allocation", c)
                                 }
                               >
-                                {fmt(annual ? c.planned : c.assigned)}{" "}
-                                <span>＋</span>
+                                {fmt(annual ? c.planned : c.assigned)}
                               </button>
                             </td>
-                            <td>
+                            <td className="num">
                               {fmt(annual ? c.actual : c.spent)}
-                              <div className="progress">
-                                <i
-                                  style={{
-                                    width:
-                                      Math.min(
-                                        100,
-                                        c.target
-                                          ? Math.max(
-                                              0,
-                                              (c.actual / c.target) * 100,
-                                            )
-                                          : 0,
-                                      ) + "%",
-                                  }}
-                                />
-                              </div>
+                              {c.target > 0 && (
+                                <div className="progress">
+                                  <i
+                                    style={{
+                                      width:
+                                        Math.min(
+                                          100,
+                                          Math.max(
+                                            0,
+                                            (c.actual / c.target) * 100,
+                                          ),
+                                        ) + "%",
+                                    }}
+                                  />
+                                </div>
+                              )}
                             </td>
-                            <td>
+                            <td className="num">
                               <span
-                                className={
-                                  "balance-pill " +
-                                  (c.available < 0 ? "over" : "")
-                                }
+                                className={`pill ${c.available < 0 ? "bad" : "ok"}`}
                               >
                                 {fmt(c.available)}
                               </span>
                             </td>
-                            <td>
+                            <td className="num">
                               <button
-                                aria-label={"Set annual target for " + c.name}
-                                className="text-button"
+                                aria-label={"Set target for " + c.name}
+                                className="btn-text btn-sm"
                                 onClick={() => open("target", c)}
                               >
                                 •••
@@ -851,397 +969,531 @@ export default function App({
                     </table>
                   </div>
                 )}
-                <div className="panel-footer">
-                  <span>◉ Targets are a compass, never a constraint.</span>
-                  <span>
-                    {b.categories.filter((c) => c.available < 0).length}{" "}
-                    overspent envelopes
-                  </span>
-                </div>
               </section>
+
+              {activeTx.length > 0 && (
+                <section className="card">
+                  <div className="card-head">
+                    <h2>Recent</h2>
+                    <button
+                      className="btn-text btn-sm"
+                      onClick={() => {
+                        setTab("Activity");
+                        setActivitySub("list");
+                      }}
+                    >
+                      All activity →
+                    </button>
+                  </div>
+                  <ActivityTable
+                    rows={activeTx.slice(0, 5)}
+                    fmt={fmt}
+                    onVoid={(r) => open("void", r)}
+                  />
+                </section>
+              )}
             </>
           )}
 
-          {tab === "Overview" && (
-            <div className="bottom-grid">
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Recent activity</h2>
-                    <p>The little things add up.</p>
+          {tab === "Activity" && (
+            <>
+              <div className="topbar">
+                <div className="topbar-left">
+                  <h1>Activity</h1>
+                  <div className="seg">
+                    <button
+                      className={activitySub === "list" ? "active" : ""}
+                      onClick={() => setActivitySub("list")}
+                    >
+                      Transactions
+                    </button>
+                    <button
+                      className={activitySub === "import" ? "active" : ""}
+                      onClick={() => setActivitySub("import")}
+                    >
+                      Import
+                    </button>
                   </div>
+                </div>
+                <div className="row-actions">
+                  {activitySub === "list" && (
+                    <a
+                      className="btn btn-ghost"
+                      href="/api/export/transactions"
+                    >
+                      Export CSV
+                    </a>
+                  )}
                   <button
-                    className="text-button"
-                    onClick={() => setTab("Activity")}
+                    disabled={busy || !online}
+                    onClick={() => open("transaction")}
                   >
-                    View all →
+                    + Add transaction
                   </button>
                 </div>
-                <Activity
-                  rows={tx.filter((t) => !t.voided).slice(0, 4)}
-                  fmt={fmt}
-                  onVoid={(r) => open("void", r)}
-                />
-              </section>
-              <section className="insight">
-                <span className="insight-icon">✳</span>
-                <small>YOUR BUDGET, YOUR PACE</small>
-                <h2>
-                  Progress looks different
-                  <br />
-                  every month.
-                </h2>
-                <p>
-                  Plans change. Life happens. Move money between envelopes
-                  whenever you need to.
-                </p>
-                <button
-                  className="text-button"
-                  onClick={() => open("move")}
-                  disabled={b.categories.length < 2}
-                >
-                  Move funds between envelopes →
-                </button>
-              </section>
-            </div>
-          )}
+              </div>
 
-          {tab === "Activity" && (
-            <section className="panel">
-              <div className="panel-heading">
-                <div>
-                  <h2>All activity</h2>
-                  <p>
-                    Credit purchases count once. Card payments & ATM withdrawals
-                    are transfers.
-                  </p>
-                </div>
-                <a className="secondary" href="/api/export/transactions">
-                  Export CSV ↗
-                </a>
-              </div>
-              <div className="filter-bar">
-                <input
-                  type="search"
-                  placeholder="Search payee or memo…"
-                  value={filterQuery}
-                  onChange={(e) => setFilterQuery(e.target.value)}
+              {activitySub === "list" ? (
+                <section className="card">
+                  <div className="filter-row">
+                    <input
+                      type="search"
+                      placeholder="Search…"
+                      value={filterQuery}
+                      onChange={(e) => setFilterQuery(e.target.value)}
+                    />
+                    <select
+                      aria-label="Filter by account"
+                      value={filterAccount}
+                      onChange={(e) => setFilterAccount(e.target.value)}
+                    >
+                      <option value="">All accounts</option>
+                      {data.accounts.map((a: Row) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Filter by type"
+                      value={filterKind}
+                      onChange={(e) => setFilterKind(e.target.value)}
+                    >
+                      <option value="">All types</option>
+                      <option value="expense">Expense</option>
+                      <option value="income">Income</option>
+                      <option value="refund">Refund</option>
+                      <option value="transfer">Transfer</option>
+                    </select>
+                    <select
+                      aria-label="Filter by envelope"
+                      value={filterCategory}
+                      onChange={(e) => setFilterCategory(e.target.value)}
+                    >
+                      <option value="">All envelopes</option>
+                      {data.categories.map((c: Row) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    {(filterAccount ||
+                      filterKind ||
+                      filterCategory ||
+                      filterQuery) && (
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        onClick={() => {
+                          setFilterAccount("");
+                          setFilterKind("");
+                          setFilterCategory("");
+                          setFilterQuery("");
+                        }}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <ActivityTable
+                    rows={filteredTransactions}
+                    fmt={fmt}
+                    onVoid={(r) => open("void", r)}
+                  />
+                </section>
+              ) : (
+                <Imports
+                  data={data}
+                  api={api}
+                  refresh={refresh}
+                  fmt={fmt}
+                  busy={busy}
+                  online={online}
+                  setError={setError}
+                  setNotice={setNotice}
                 />
-                <select
-                  aria-label="Filter by account"
-                  value={filterAccount}
-                  onChange={(e) => setFilterAccount(e.target.value)}
-                >
-                  <option value="">All accounts</option>
-                  {data.accounts.map((a: Row) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Filter by account type"
-                  value={filterAccountType}
-                  onChange={(e) => setFilterAccountType(e.target.value)}
-                >
-                  <option value="">All account types</option>
-                  <option value="checking">Checking</option>
-                  <option value="savings">Savings</option>
-                  <option value="cash">Cash</option>
-                  <option value="credit">Credit</option>
-                </select>
-                <select
-                  aria-label="Filter by kind"
-                  value={filterKind}
-                  onChange={(e) => setFilterKind(e.target.value)}
-                >
-                  <option value="">All types</option>
-                  <option value="expense">Expense</option>
-                  <option value="income">Income</option>
-                  <option value="refund">Refund</option>
-                  <option value="transfer">Transfer</option>
-                </select>
-                <select
-                  aria-label="Filter by category"
-                  value={filterCategory}
-                  onChange={(e) => setFilterCategory(e.target.value)}
-                >
-                  <option value="">All envelopes</option>
-                  {data.categories.map((c: Row) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <Activity
-                rows={filteredTransactions}
-                fmt={fmt}
-                onVoid={(r) => open("void", r)}
-              />
-            </section>
+              )}
+            </>
           )}
 
           {tab === "Accounts" && (
             <>
-              <section className="stats">
-                <article className="hero-stat">
-                  <small>LIQUID CASH & BANK</small>
-                  <h2>{fmt(bankAndCashTotal)}</h2>
-                  <p>Checking, savings & cash on hand</p>
+              <div className="topbar">
+                <h1>Accounts</h1>
+                <div className="row-actions">
+                  {activeAccounts.length >= 2 && (
+                    <button
+                      className="btn-ghost"
+                      onClick={() =>
+                        open("transaction", null, { kind: "transfer" })
+                      }
+                    >
+                      Transfer
+                    </button>
+                  )}
+                  <button onClick={() => open("account")}>+ Account</button>
+                </div>
+              </div>
+
+              <section className="metrics">
+                <article className="metric">
+                  <span className="metric-label">Cash & Bank</span>
+                  <strong className="metric-val">
+                    {fmt(bankAndCashTotal)}
+                  </strong>
+                  <span className="metric-sub">
+                    Physical cash {fmt(physicalCashTotal)}
+                  </span>
                 </article>
-                <article>
-                  <small>PHYSICAL CASH ON HAND</small>
-                  <h2>{fmt(physicalCashTotal)}</h2>
-                  <p>Wallet, petty cash & cash envelopes</p>
-                </article>
-                <article>
-                  <small>CREDIT CARD DEBT</small>
-                  <h2 className={creditDebtTotal > 0 ? "negative" : ""}>
+                <article className="metric">
+                  <span className="metric-label">Credit Debt</span>
+                  <strong
+                    className={`metric-val ${creditDebtTotal > 0 ? "bad-text" : ""}`}
+                  >
                     {fmt(creditDebtTotal)}
-                  </h2>
-                  <p>Payable across credit accounts</p>
+                  </strong>
+                  <span className="metric-sub">
+                    Net {fmt(netAccountsTotal)}
+                  </span>
                 </article>
-                <article>
-                  <small>NET ACCOUNT BALANCE</small>
-                  <h2 className={netAccountsTotal < 0 ? "negative" : ""}>
-                    {fmt(netAccountsTotal)}
-                  </h2>
-                  <p>{activeAccounts.length} active accounts</p>
+                <article className="metric">
+                  <span className="metric-label">Installments Owed</span>
+                  <strong
+                    className={`metric-val ${totalInstallmentsOwed > 0 ? "warn-text" : ""}`}
+                  >
+                    {fmt(totalInstallmentsOwed)}
+                  </strong>
+                  <span className="metric-sub">
+                    {
+                      installmentPlans.filter((p) => p.remaining_amount > 0)
+                        .length
+                    }{" "}
+                    active plan(s)
+                  </span>
                 </article>
               </section>
 
-              <div className="section-actions">
-                <p>
-                  Positive balances are assets; negative card balances are debt.
-                  <br />
-                  Opening balances do not automatically fund envelopes.
-                </p>
-                <div className="inline-actions">
-                  {firstCashAccount && firstCheckingAccount && (
-                    <button
-                      className="secondary"
-                      onClick={() =>
-                        open("transaction", null, {
-                          kind: "transfer",
-                          accountId: firstCheckingAccount.id,
-                          destinationId: firstCashAccount.id,
-                        })
-                      }
-                    >
-                      ⇄ ATM / Cash top-up
-                    </button>
-                  )}
-                  {firstCashAccount && (
-                    <button
-                      className="secondary"
-                      onClick={() =>
-                        open("transaction", null, {
-                          kind: "expense",
-                          accountId: firstCashAccount.id,
-                        })
-                      }
-                    >
-                      ＋ Log cash expense
-                    </button>
-                  )}
-                  <button className="secondary" onClick={() => open("account")}>
-                    ＋ Add account
-                  </button>
-                </div>
-              </div>
-
-              <div className="account-grid">
-                {data.accounts.map((a: Row) => (
-                  <article className="panel account-card" key={a.id}>
-                    <span className="category-icon">
-                      {a.type === "cash"
-                        ? "◈"
-                        : a.type === "credit"
-                          ? "▭"
-                          : "▣"}
-                    </span>
-                    <small>
-                      {a.archived ? "ARCHIVED · " : ""}
-                      {a.type.toUpperCase()}
-                    </small>
-                    <h2>{a.name}</h2>
-                    <h3 className={a.balance < 0 ? "negative" : ""}>
-                      {fmt(a.balance)}
-                    </h3>
-                    <p>
-                      Opened {a.opening_date} · {fmt(a.opening_balance)}
-                    </p>
-                    <div className="inline-actions">
-                      {a.type === "cash" && !a.archived && (
+              {data.accounts.length ? (
+                <div className="card-grid">
+                  {data.accounts.map((a: Row) => (
+                    <article className="acc-card" key={a.id}>
+                      <div className="acc-card-top">
+                        <span className="pill">
+                          {a.archived ? "Archived · " : ""}
+                          {a.type}
+                        </span>
                         <button
-                          className="secondary"
-                          onClick={() => open("count-cash", a)}
+                          className="btn-text btn-sm"
+                          onClick={() =>
+                            open("settings", { ...a, entity: "accounts" })
+                          }
                         >
-                          Count cash
+                          Edit
                         </button>
-                      )}
-                      <button
-                        className="secondary"
-                        onClick={() => open("reconcile", a)}
+                      </div>
+                      <h3>{a.name}</h3>
+                      <div
+                        className={`acc-bal ${a.balance < 0 ? "bad-text" : ""}`}
                       >
-                        Reconcile
-                      </button>
-                    </div>
-                    <button
-                      className="text-button"
-                      onClick={() =>
-                        open("settings", { ...a, entity: "accounts" })
-                      }
-                    >
-                      Edit / archive
+                        {fmt(a.balance)}
+                      </div>
+                      <div className="acc-foot">
+                        {a.type === "cash" && !a.archived && (
+                          <button
+                            className="btn-ghost btn-sm"
+                            onClick={() => open("count-cash", a)}
+                          >
+                            Count cash
+                          </button>
+                        )}
+                        <button
+                          className="btn-ghost btn-sm"
+                          onClick={() => open("reconcile", a)}
+                        >
+                          Reconcile
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="card">
+                  <div className="empty">
+                    <h3>No accounts yet</h3>
+                    <p>Add checking, savings, cash, or credit accounts.</p>
+                    <button onClick={() => open("account")}>
+                      + Add account
                     </button>
-                  </article>
-                ))}
-              </div>
-              {!data.accounts.length && (
-                <div className="panel empty">
-                  <h2>A home for every account.</h2>
-                  <p>
-                    Add checking, savings, cash or credit cards to start
-                    tracking.
-                  </p>
-                  <button onClick={() => open("account")}>
-                    Add your first account
-                  </button>
+                  </div>
                 </div>
               )}
-              <section className="panel" style={{ marginTop: 22 }}>
-                <div className="panel-heading">
-                  <h2>Statement & cash-count comparisons</h2>
+
+              <section className="card">
+                <div className="card-head">
+                  <h2>Installments</h2>
+                  <button
+                    className="btn-ghost btn-sm"
+                    disabled={
+                      !activeAccounts.length || !activeCategories.length
+                    }
+                    onClick={() => open("installment")}
+                  >
+                    + Plan
+                  </button>
                 </div>
-                {data.reconciliations.length ? (
-                  data.reconciliations.map((r: Row) => (
-                    <div className="reconciliation" key={r.id}>
-                      <b>
-                        {
-                          data.accounts.find((a: Row) => a.id === r.account_id)
-                            ?.name
-                        }
-                      </b>
-                      <span>{r.date}</span>
-                      <span>Counted / Statement {fmt(r.statement)}</span>
-                      <span className={r.difference ? "warning" : "positive"}>
-                        {r.difference
-                          ? fmt(r.difference) + " difference"
-                          : "Balanced ✓"}
-                      </span>
+                {installmentPlans.length > 0 ? (
+                  installmentPlans.map((p) => (
+                    <div className="list-row" key={p.id}>
+                      <div>
+                        <span className="cell-main">
+                          {p.name}{" "}
+                          {p.provider && (
+                            <span className="pill">{p.provider}</span>
+                          )}
+                        </span>
+                        <span className="cell-sub">
+                          {p.paid_count}/{p.installment_count} paid ·{" "}
+                          {p.category_name} · {p.account_name}
+                          {p.next_payment
+                            ? ` · Next ${p.next_payment.due_date} (${fmt(p.next_payment.amount)})`
+                            : " · Completed"}
+                        </span>
+                      </div>
+                      <div className="row-actions">
+                        <strong
+                          className={
+                            p.remaining_amount > 0 ? "warn-text" : "ok-text"
+                          }
+                        >
+                          {fmt(p.remaining_amount)} left
+                        </strong>
+                        {p.next_payment && (
+                          <button
+                            className="btn-sm"
+                            disabled={busy || !online}
+                            onClick={() =>
+                              run(async () => {
+                                await api(
+                                  `/installments/payments/${p.next_payment.id}/pay`,
+                                  {},
+                                );
+                                setNotice(
+                                  `Paid installment #${p.next_payment.installment_number}.`,
+                                );
+                                await refresh();
+                              })
+                            }
+                          >
+                            Pay #{p.next_payment.installment_number}
+                          </button>
+                        )}
+                        <button
+                          className="btn-text btn-sm"
+                          onClick={() =>
+                            run(async () => {
+                              await api(`/installments/${p.id}/archive`, {
+                                archived: true,
+                              });
+                              await refresh();
+                            })
+                          }
+                        >
+                          Archive
+                        </button>
+                      </div>
                     </div>
                   ))
                 ) : (
-                  <p className="empty">
-                    No statements compared yet. Reconciliation never creates an
-                    unexpected adjustment.
-                  </p>
-                )}
-              </section>
-            </>
-          )}
-
-          {tab === "Projections" && (
-            <Projections
-              data={data}
-              today={currentDate}
-              api={api}
-              online={online}
-              fmt={fmt}
-            />
-          )}
-
-          {tab === "Accounting" && (
-            <Accounting data={data} today={currentDate} fmt={fmt} />
-          )}
-
-          {tab === "Imports" && (
-            <Imports
-              data={data}
-              api={api}
-              refresh={refresh}
-              fmt={fmt}
-              busy={busy}
-              online={online}
-              setError={setError}
-              setNotice={setNotice}
-            />
-          )}
-
-          {tab === "Reports" && (
-            <>
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>{year} · Category spending</h2>
-                    <p>
-                      Net expenses after refunds; income and transfers excluded.
+                  <div className="card-body">
+                    <p className="hint">
+                      Track Pay-in-3 or monthly split purchases here so each
+                      installment hits its month&apos;s budget while total owed
+                      stays visible.
                     </p>
                   </div>
-                  <a className="secondary" href="/api/export/budget">
-                    Export budget ↗
-                  </a>
-                </div>
-                {b.categories.map((c) => (
-                  <div className="report-row" key={c.id}>
-                    <b>{c.name}</b>
-                    <div className="progress">
-                      <i
-                        style={{
-                          width:
-                            Math.max(
-                              0,
-                              Math.min(
-                                100,
-                                c.target ? (c.actual / c.target) * 100 : 100,
-                              ),
-                            ) + "%",
-                        }}
-                      />
-                    </div>
-                    <span>
-                      {fmt(c.actual)} / {fmt(c.target)}
-                    </span>
-                  </div>
-                ))}
-                {!b.categories.length && (
-                  <div className="empty">
-                    Add categories to start seeing your spending.
-                  </div>
                 )}
               </section>
-              <section className="panel padded">
-                <h2>Audit trail</h2>
-                <p>Material changes include actor, timestamp and provenance.</p>
-                <button
-                  className="secondary"
-                  onClick={() =>
-                    run(async () => setAuditRows(await api("/audit")))
-                  }
-                >
-                  Load recent audit events
-                </button>
-                {auditRows.map((r) => (
-                  <div className="audit-row" key={r.id}>
-                    <b>{r.action}</b>
-                    <span>{r.entity}</span>
-                    <small>
-                      {new Date(r.created_at).toLocaleString()} · {r.actor}
-                    </small>
-                  </div>
-                ))}
-              </section>
+
+              {data.reconciliations.length > 0 && (
+                <details className="collapse-box">
+                  <summary>
+                    Reconciliation history ({data.reconciliations.length})
+                  </summary>
+                  {data.reconciliations.map((r: Row) => (
+                    <div className="list-row" key={r.id}>
+                      <div>
+                        <span className="cell-main">
+                          {
+                            data.accounts.find(
+                              (a: Row) => a.id === r.account_id,
+                            )?.name
+                          }
+                        </span>
+                        <span className="cell-sub">
+                          {r.date} · Statement {fmt(r.statement)}
+                        </span>
+                      </div>
+                      <span className={`pill ${r.difference ? "warn" : "ok"}`}>
+                        {r.difference
+                          ? fmt(r.difference) + " diff"
+                          : "Balanced"}
+                      </span>
+                    </div>
+                  ))}
+                </details>
+              )}
             </>
           )}
 
-          <footer>
-            Made for a little more clarity.{" "}
-            <span>
-              Budgey · {currency} · SQLite local ledger · No analytics.
-            </span>
-          </footer>
+          {tab === "Savings" && (
+            <>
+              <div className="topbar">
+                <h1>Savings & Projections</h1>
+              </div>
+              <Projections
+                data={data}
+                today={currentDate}
+                api={api}
+                online={online}
+                fmt={fmt}
+              />
+            </>
+          )}
+
+          {tab === "Books" && (
+            <>
+              <div className="topbar">
+                <div className="topbar-left">
+                  <h1>Books</h1>
+                  <div className="seg">
+                    {(
+                      [
+                        ["pnl", "P&L"],
+                        ["balance", "Balance sheet"],
+                        ["investments", "Investments"],
+                        ["ledger", "Ledger"],
+                        ["backup", "Backup & Audit"],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        className={booksSub === id ? "active" : ""}
+                        onClick={() => setBooksSub(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {booksSub === "pnl" && (
+                <Accounting
+                  data={data}
+                  today={currentDate}
+                  fmt={fmt}
+                  mode="pnl"
+                />
+              )}
+              {booksSub === "ledger" && (
+                <Accounting
+                  data={data}
+                  today={currentDate}
+                  fmt={fmt}
+                  mode="ledger"
+                />
+              )}
+              {booksSub === "balance" && (
+                <Wealth
+                  tab="Balance sheet"
+                  today={currentDate}
+                  currency={currency}
+                  api={api}
+                  online={online}
+                />
+              )}
+              {booksSub === "investments" && (
+                <Wealth
+                  tab="Investments"
+                  today={currentDate}
+                  currency={currency}
+                  api={api}
+                  online={online}
+                  accounts={data.accounts || []}
+                  categories={data.categories || []}
+                  onBudgetChange={refresh}
+                />
+              )}
+              {booksSub === "backup" && (
+                <>
+                  <section className="card">
+                    <div className="card-head">
+                      <h2>Exports & SQLite Backup</h2>
+                    </div>
+                    <div className="card-body">
+                      <div className="row-actions">
+                        <a className="btn" href="/api/backup/sqlite">
+                          Download SQLite Backup
+                        </a>
+                        <a
+                          className="btn btn-ghost"
+                          href="/api/export/transactions"
+                        >
+                          Transactions CSV
+                        </a>
+                        <a className="btn btn-ghost" href="/api/export/budget">
+                          Budget CSV
+                        </a>
+                        <a className="btn btn-ghost" href="/api/export/journal">
+                          Journal CSV
+                        </a>
+                        <a
+                          className="btn btn-ghost"
+                          href="/api/export/trial-balance"
+                        >
+                          Trial Balance CSV
+                        </a>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="card">
+                    <div className="card-head">
+                      <h2>Audit Log</h2>
+                      <button
+                        className="btn-ghost btn-sm"
+                        onClick={() =>
+                          run(async () => setAuditRows(await api("/audit")))
+                        }
+                      >
+                        Load recent
+                      </button>
+                    </div>
+                    {auditRows.length > 0 ? (
+                      auditRows.map((r) => (
+                        <div className="list-row" key={r.id}>
+                          <div>
+                            <span className="cell-main">{r.action}</span>
+                            <span className="cell-sub">{r.entity}</span>
+                          </div>
+                          <span className="cell-sub">
+                            {new Date(r.created_at).toLocaleString()} ·{" "}
+                            {r.actor}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="card-body">
+                        <p className="hint">
+                          Click Load recent to inspect material changes.
+                        </p>
+                      </div>
+                    )}
+                  </section>
+                </>
+              )}
+            </>
+          )}
         </div>
       </main>
 
@@ -1259,35 +1511,39 @@ export default function App({
             aria-modal="true"
             aria-labelledby="dialog-title"
           >
-            <button
-              className="close"
-              aria-label="Close dialog"
-              onClick={() => setModal("")}
-            >
-              ×
-            </button>
-            <small className="eyebrow">MAKE IT INTENTIONAL</small>
-            <h2 id="dialog-title">
-              {
+            <div className="modal-head">
+              <h2 id="dialog-title">
                 {
-                  transaction: "Add a transaction",
-                  account: "Add an account",
-                  category: "Create an envelope",
-                  target: "Set annual target",
-                  allocation: "Assign to an envelope",
-                  move: "Move funds between envelopes",
-                  reconcile: "Compare a statement",
-                  "count-cash": "Count physical cash",
-                  void: "Void transaction",
-                  settings: "Edit settings",
-                }[modal]
-              }
-            </h2>
+                  {
+                    transaction: "Add transaction",
+                    account: "Add account",
+                    category: "New envelope",
+                    target: "Annual target",
+                    allocation: "Assign funds",
+                    move: "Move funds",
+                    reconcile: "Reconcile account",
+                    "count-cash": "Count cash",
+                    installment: "New installment plan",
+                    void: "Void transaction",
+                    settings: "Edit settings",
+                  }[modal]
+                }
+              </h2>
+              <button
+                className="close"
+                aria-label="Close dialog"
+                onClick={() => setModal("")}
+              >
+                ×
+              </button>
+            </div>
+
             {error && (
-              <p className="error" role="alert">
+              <div className="alert err" role="alert">
                 {error}
-              </p>
+              </div>
             )}
+
             {modal === "settings" && (
               <form
                 onSubmit={submit((f) =>
@@ -1307,11 +1563,12 @@ export default function App({
                     name="archived"
                     defaultChecked={selected!.archived}
                   />
-                  Archived (history remains intact)
+                  Archive (preserves history)
                 </label>
-                <button disabled={busy || !online}>Save settings</button>
+                <button disabled={busy || !online}>Save</button>
               </form>
             )}
+
             {modal === "account" && (
               <form
                 onSubmit={submit((f) =>
@@ -1323,7 +1580,7 @@ export default function App({
                   }),
                 )}
               >
-                {field("Account name", "name")}
+                {field("Name", "name")}
                 <label>
                   Type
                   <select name="type">
@@ -1333,15 +1590,14 @@ export default function App({
                     <option value="credit">Credit card</option>
                   </select>
                 </label>
-                {field("Opening date", "opening_date", "date", currentDate)}
-                {field("Opening balance", "opening_balance", "number", "0")}
-                <p className="hint">
-                  Use a negative balance for existing credit-card debt. This
-                  does not change your starting budget funds.
-                </p>
+                <div className="form-grid">
+                  {field("Opening date", "opening_date", "date", currentDate)}
+                  {field("Opening balance", "opening_balance", "number", "0")}
+                </div>
                 <button disabled={busy || !online}>Add account</button>
               </form>
             )}
+
             {modal === "category" && (
               <form
                 onSubmit={submit((f) =>
@@ -1354,16 +1610,12 @@ export default function App({
                 {field("Envelope name", "name")}
                 <label className="checkbox">
                   <input type="checkbox" name="rollover" defaultChecked />
-                  Carry remaining balance into the next month
+                  Carry balance forward each month
                 </label>
-                <p className="hint">
-                  This rule is fixed for this category to preserve history.
-                  Reset categories release both surplus and deficit back to
-                  unassigned funds.
-                </p>
                 <button disabled={busy || !online}>Create envelope</button>
               </form>
             )}
+
             {modal === "target" && (
               <form
                 onSubmit={submit((f) =>
@@ -1375,7 +1627,7 @@ export default function App({
                 )}
               >
                 {selected ? (
-                  <p>
+                  <p className="hint">
                     {selected.name} · {year}
                   </p>
                 ) : (
@@ -1387,24 +1639,23 @@ export default function App({
                   "number",
                   ((selected?.target || 0) / 100).toFixed(2),
                 )}
-                <p className="hint">
-                  Targets guide your planning. Exceeding them will warn, never
-                  block.
-                </p>
-                <button disabled={busy || !online}>Save target</button>
-                {selected && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() =>
-                      open("settings", { ...selected, entity: "categories" })
-                    }
-                  >
-                    Edit / archive category
-                  </button>
-                )}
+                <div className="row-actions">
+                  <button disabled={busy || !online}>Save target</button>
+                  {selected && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() =>
+                        open("settings", { ...selected, entity: "categories" })
+                      }
+                    >
+                      Edit / archive
+                    </button>
+                  )}
+                </div>
               </form>
             )}
+
             {modal === "allocation" && (
               <form
                 onSubmit={submit((f) =>
@@ -1415,17 +1666,20 @@ export default function App({
                   }),
                 )}
               >
-                {selected ? <p>{selected.name}</p> : categorySelect()}
-                {field("Month", "month", "month", month)}
-                {field("Add funds (negative to release)", "amount", "number")}
-                <p className="hint">
-                  {fmt(b.unassigned)} available to assign. This adds an
-                  auditable adjustment; it does not replace the existing
-                  allocation.
-                </p>
-                <button disabled={busy || !online}>Assign funds</button>
+                {selected ? (
+                  <p className="hint">{selected.name}</p>
+                ) : (
+                  categorySelect()
+                )}
+                <div className="form-grid">
+                  {field("Month", "month", "month", month)}
+                  {field("Amount (+/-)", "amount", "number")}
+                </div>
+                <p className="hint">{fmt(b.unassigned)} available to assign.</p>
+                <button disabled={busy || !online}>Assign</button>
               </form>
             )}
+
             {modal === "move" && (
               <form
                 onSubmit={submit((f) =>
@@ -1437,17 +1691,16 @@ export default function App({
                   }),
                 )}
               >
-                {categorySelect("from_category_id", "From envelope")}
-                {categorySelect("to_category_id", "To envelope")}
-                {field("Month", "month", "month", month)}
-                {field("Amount to move", "amount", "number")}
-                <p className="hint">
-                  Moves budget allocation atomically between two envelopes
-                  without affecting unassigned funds.
-                </p>
+                <div className="form-grid">
+                  {categorySelect("from_category_id", "From")}
+                  {categorySelect("to_category_id", "To")}
+                  {field("Month", "month", "month", month)}
+                  {field("Amount", "amount", "number")}
+                </div>
                 <button disabled={busy || !online}>Move funds</button>
               </form>
             )}
+
             {modal === "transaction" && (
               <form
                 onSubmit={submit((f) => {
@@ -1487,27 +1740,27 @@ export default function App({
                 })}
               >
                 <label>
-                  Transaction type
+                  Type
                   <select
                     value={kind}
                     onChange={(e) => setKind(e.target.value)}
                   >
-                    <option value="expense">Expense / card purchase</option>
+                    <option value="expense">Expense</option>
                     <option value="income">Income</option>
                     <option value="refund">Refund</option>
-                    <option value="transfer">Transfer / card payment</option>
+                    <option value="transfer">Transfer</option>
                   </select>
                 </label>
                 <div className="form-grid">
                   {field("Date", "date", "date", currentDate)}
-                  {field("Amount (positive)", "amount", "number")}
+                  {field("Amount", "amount", "number")}
                 </div>
                 {field(
-                  "Payee / description",
+                  "Payee",
                   "payee",
                   "text",
                   kind === "transfer" && defaultDestinationId
-                    ? "ATM cash withdrawal"
+                    ? "ATM withdrawal"
                     : "",
                 )}
                 {accountSelect("account_id", defaultAccountId)}
@@ -1516,12 +1769,12 @@ export default function App({
                 {["expense", "refund"].includes(kind) && (
                   <>
                     {categorySelect()}
-                    <div className="splits-box">
-                      {extraSplits.map((sp, idx) => (
-                        <div className="form-grid" key={idx}>
-                          <label>
-                            Additional envelope #{idx + 2}
+                    {extraSplits.length > 0 && (
+                      <div className="splits-box">
+                        {extraSplits.map((sp, idx) => (
+                          <div className="form-grid" key={idx}>
                             <select
+                              aria-label={`Split envelope ${idx + 2}`}
                               value={sp.category_id}
                               onChange={(e) => {
                                 const next = [...extraSplits];
@@ -1533,16 +1786,14 @@ export default function App({
                               }}
                               required
                             >
-                              <option value="">Choose…</option>
+                              <option value="">Envelope…</option>
                               {opts(data.categories)}
                             </select>
-                          </label>
-                          <label>
-                            Split amount
                             <input
                               type="number"
                               step="0.01"
                               min="0.01"
+                              placeholder="Amount"
                               value={sp.amount}
                               onChange={(e) => {
                                 const next = [...extraSplits];
@@ -1554,34 +1805,34 @@ export default function App({
                               }}
                               required
                             />
-                          </label>
-                        </div>
-                      ))}
-                      <div className="inline-actions">
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="btn-text btn-sm"
+                        onClick={() =>
+                          setExtraSplits([
+                            ...extraSplits,
+                            { category_id: "", amount: "" },
+                          ])
+                        }
+                      >
+                        + Split envelope
+                      </button>
+                      {extraSplits.length > 0 && (
                         <button
                           type="button"
-                          className="secondary small-btn"
+                          className="btn-text btn-sm"
                           onClick={() =>
-                            setExtraSplits([
-                              ...extraSplits,
-                              { category_id: "", amount: "" },
-                            ])
+                            setExtraSplits(extraSplits.slice(0, -1))
                           }
                         >
-                          ＋ Add split envelope
+                          Remove split
                         </button>
-                        {extraSplits.length > 0 && (
-                          <button
-                            type="button"
-                            className="text-button"
-                            onClick={() =>
-                              setExtraSplits(extraSplits.slice(0, -1))
-                            }
-                          >
-                            Remove last split
-                          </button>
-                        )}
-                      </div>
+                      )}
                     </div>
                   </>
                 )}
@@ -1589,9 +1840,9 @@ export default function App({
                   <label>
                     Original expense (optional)
                     <select name="original_id">
-                      <option value="">Not linked</option>
-                      {tx
-                        .filter((t) => t.kind === "expense" && !t.voided)
+                      <option value="">None</option>
+                      {activeTx
+                        .filter((t) => t.kind === "expense")
                         .map((t) => (
                           <option key={t.id} value={t.id}>
                             {t.date} · {t.payee} · {fmt(t.amount)}
@@ -1601,18 +1852,12 @@ export default function App({
                   </label>
                 )}
                 {field("Memo (optional)", "memo", "text", "", false)}
-                <p className="hint">
-                  {kind === "transfer"
-                    ? "Transfers change account balances without counting as spending or income."
-                    : kind === "income"
-                      ? "Income becomes available to assign."
-                      : "Envelope balances may go negative. Budgey will show a warning."}
-                </p>
                 <button disabled={busy || !online || !data.accounts.length}>
                   Save transaction
                 </button>
               </form>
             )}
+
             {modal === "reconcile" && (
               <form
                 onSubmit={submit((f) =>
@@ -1623,17 +1868,15 @@ export default function App({
                   }),
                 )}
               >
-                <p>{selected!.name}</p>
-                {field("Statement ending date", "date", "date", currentDate)}
-                {field("Statement balance", "statement", "number")}
-                <p className="hint">
-                  Compares all posted activity through this date. A difference
-                  is reported, never adjusted automatically. A zero difference
-                  locks those transactions against voiding.
-                </p>
-                <button disabled={busy || !online}>Compare statement</button>
+                <p className="hint">{selected!.name}</p>
+                <div className="form-grid">
+                  {field("Statement date", "date", "date", currentDate)}
+                  {field("Statement balance", "statement", "number")}
+                </div>
+                <button disabled={busy || !online}>Compare</button>
               </form>
             )}
+
             {modal === "count-cash" && selected && (
               <form
                 onSubmit={submit((f) =>
@@ -1645,9 +1888,7 @@ export default function App({
                       const catId = String(f.get("category_id") || "");
                       if (diff < 0) {
                         if (!catId)
-                          throw Error(
-                            "Choose an envelope for the cash shortage",
-                          );
+                          throw Error("Choose an envelope for the shortage");
                         await api("/transactions", {
                           kind: "expense",
                           date: countDate,
@@ -1677,26 +1918,27 @@ export default function App({
                       statement: counted,
                     });
                     setModal("");
-                    setNotice("Cash count recorded.");
+                    setNotice("Cash count saved.");
                     await refresh();
                   }),
                 )}
               >
-                <p>
-                  <b>{selected.name}</b> · Current ledger balance:{" "}
-                  <b>{fmt(selected.balance)}</b>
+                <p className="hint">
+                  {selected.name} · Ledger {fmt(selected.balance)}
                 </p>
-                {field("Count date", "date", "date", currentDate)}
-                <label>
-                  Physical cash counted
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={cashCountInput}
-                    onChange={(e) => setCashCountInput(e.target.value)}
-                    required
-                  />
-                </label>
+                <div className="form-grid">
+                  {field("Date", "date", "date", currentDate)}
+                  <label>
+                    Cash counted
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={cashCountInput}
+                      onChange={(e) => setCashCountInput(e.target.value)}
+                      required
+                    />
+                  </label>
+                </div>
                 {(() => {
                   let diff = 0;
                   try {
@@ -1706,17 +1948,21 @@ export default function App({
                   }
                   return (
                     <>
-                      <p className={diff === 0 ? "positive" : "warning"}>
+                      <p
+                        className={
+                          diff === 0 ? "ok-text hint" : "warn-text hint"
+                        }
+                      >
                         {diff === 0
-                          ? "Matches ledger exactly ✓"
+                          ? "Matches ledger"
                           : diff < 0
-                            ? `Short by ${fmt(Math.abs(diff))}`
-                            : `Over by ${fmt(diff)}`}
+                            ? `Short ${fmt(Math.abs(diff))}`
+                            : `Over ${fmt(diff)}`}
                       </p>
                       {diff !== 0 && (
                         <>
                           <label>
-                            How to record discrepancy
+                            Action
                             <select
                               value={cashCountMode}
                               onChange={(e) =>
@@ -1725,28 +1971,81 @@ export default function App({
                                 )
                               }
                             >
-                              <option value="compare">
-                                Record count comparison only
-                              </option>
+                              <option value="compare">Compare only</option>
                               <option value="adjust">
-                                Post audited adjustment & reconcile
+                                Post adjustment & reconcile
                               </option>
                             </select>
                           </label>
                           {cashCountMode === "adjust" &&
                             diff < 0 &&
-                            categorySelect(
-                              "category_id",
-                              "Envelope for unlogged cash spend",
-                            )}
+                            categorySelect("category_id", "Envelope")}
                         </>
                       )}
                     </>
                   );
                 })()}
-                <button disabled={busy || !online}>Save cash count</button>
+                <button disabled={busy || !online}>Save count</button>
               </form>
             )}
+
+            {modal === "installment" && (
+              <form
+                onSubmit={submit((f) =>
+                  save("/installments", {
+                    name: String(f.get("name") || "").trim(),
+                    provider: String(f.get("provider") || "").trim(),
+                    total_amount: toMinor(f.get("total_amount")),
+                    installment_count: Number(f.get("installment_count") || 3),
+                    start_date: String(f.get("start_date") || currentDate),
+                    account_id: String(f.get("account_id") || ""),
+                    category_id: String(f.get("category_id") || ""),
+                    notes: String(f.get("notes") || ""),
+                    pay_first_now: f.get("pay_first_now") === "on",
+                  }),
+                )}
+              >
+                {field("Item / purchase", "name")}
+                <div className="form-grid">
+                  {field(
+                    "Provider (e.g. PayPal Pay-in-3)",
+                    "provider",
+                    "text",
+                    "PayPal Pay-in-3",
+                    false,
+                  )}
+                  {field("Total amount", "total_amount", "number")}
+                  <label>
+                    Installments
+                    <input
+                      name="installment_count"
+                      type="number"
+                      min="2"
+                      max="120"
+                      defaultValue="3"
+                      required
+                    />
+                  </label>
+                  {field(
+                    "First payment date",
+                    "start_date",
+                    "date",
+                    currentDate,
+                  )}
+                </div>
+                <div className="form-grid">
+                  {accountSelect("account_id", effectiveQuickAccount)}
+                  {categorySelect("category_id", "Envelope")}
+                </div>
+                {field("Notes (optional)", "notes", "text", "", false)}
+                <label className="checkbox">
+                  <input type="checkbox" name="pay_first_now" defaultChecked />
+                  Pay 1st installment today (posts to this month&apos;s budget)
+                </label>
+                <button disabled={busy || !online}>Create plan</button>
+              </form>
+            )}
+
             {modal === "void" && (
               <form
                 onSubmit={submit((f) =>
@@ -1755,14 +2054,10 @@ export default function App({
                   }),
                 )}
               >
-                <p>
+                <p className="hint">
                   {selected!.payee} · {fmt(selected!.amount)}
                 </p>
-                {field("Reason (kept in audit history)", "reason")}
-                <p className="hint">
-                  Voided entries remain visible in history. Reconciled activity
-                  requires a reversing transaction instead.
-                </p>
+                {field("Reason", "reason")}
                 <button disabled={busy || !online}>Void transaction</button>
               </form>
             )}
@@ -1773,7 +2068,7 @@ export default function App({
   );
 }
 
-function Activity({
+function ActivityTable({
   rows,
   fmt,
   onVoid,
@@ -1787,53 +2082,37 @@ function Activity({
       <table>
         <thead>
           <tr>
-            <th>PAYEE / ACCOUNT</th>
-            <th>DATE</th>
-            <th>CATEGORY / TYPE</th>
-            <th>AMOUNT</th>
+            <th>Date</th>
+            <th>Payee</th>
+            <th>Envelope</th>
+            <th className="num">Amount</th>
             <th />
           </tr>
         </thead>
         <tbody>
           {rows.map((t) => (
             <tr key={t.id} className={t.voided ? "voided" : ""}>
-              <td>
-                <div className="activity-payee">
-                  <span className={"transaction-icon " + t.kind}>
-                    {t.kind === "income"
-                      ? "↙"
-                      : t.kind === "transfer"
-                        ? "⇄"
-                        : "↗"}
-                  </span>
-                  <div>
-                    <b>{t.payee}</b>
-                    <small>
-                      {t.account_name} · {t.source}
-                    </small>
-                  </div>
-                </div>
-              </td>
               <td>{t.date}</td>
               <td>
-                <span className="type-label">
+                <span className="cell-main">{t.payee}</span>
+                <span className="cell-sub">{t.account_name}</span>
+              </td>
+              <td>
+                <span className="pill">
                   {t.splits.length
                     ? t.splits.map((s: Row) => s.name).join(" + ")
                     : t.kind}
                 </span>
-                {t.voided && <small>Voided</small>}
               </td>
               <td
-                className={
-                  ["income", "refund"].includes(t.kind) ? "positive" : ""
-                }
+                className={`num ${["income", "refund"].includes(t.kind) ? "ok-text" : ""}`}
               >
-                {t.kind === "expense" ? "−" : t.kind === "transfer" ? "" : "＋"}
+                {t.kind === "expense" ? "−" : t.kind === "transfer" ? "" : "+"}
                 {fmt(t.amount)}
               </td>
-              <td>
+              <td className="num">
                 {!t.voided && (
-                  <button className="text-button" onClick={() => onVoid(t)}>
+                  <button className="btn-text btn-sm" onClick={() => onVoid(t)}>
                     Void
                   </button>
                 )}
@@ -1845,8 +2124,8 @@ function Activity({
     </div>
   ) : (
     <div className="empty">
-      <h3>A fresh page.</h3>
-      <p>Add a transaction or import a CSV to start your story.</p>
+      <h3>No transactions yet</h3>
+      <p>Add a transaction or import a file.</p>
     </div>
   );
 }

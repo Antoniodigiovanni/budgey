@@ -59,7 +59,6 @@ export default function Projections({
   const [returnPct, setReturnPct] = useState("4.0");
   const [inflationPct, setInflationPct] = useState("2.0");
   const [scenarioName, setScenarioName] = useState("");
-  const [showSchedule, setShowSchedule] = useState(false);
 
   // Goal form
   const [goalFormOpen, setGoalFormOpen] = useState(false);
@@ -136,7 +135,7 @@ export default function Projections({
         starting_savings: toMinor(startingInput),
       });
       setScenarioName("");
-      setNotice("Projection scenario saved.");
+      setNotice("Scenario saved.");
       await loadProjections();
     } catch (err) {
       setError((err as Error).message);
@@ -162,15 +161,14 @@ export default function Projections({
     URL.revokeObjectURL(url);
   };
 
-  // Chart geometry
   const chart = useMemo(() => {
     const pts = projection.points;
     const W = 760,
-      H = 260,
-      padL = 82,
-      padR = 20,
-      padT = 20,
-      padB = 34;
+      H = 220,
+      padL = 80,
+      padR = 16,
+      padT = 16,
+      padB = 28;
     const vals = pts.flatMap((p) => [
       p.nominalBalance,
       p.realBalance,
@@ -208,7 +206,7 @@ export default function Projections({
       nominalPath +
       ` L${x(pts.length - 1).toFixed(1)},${y(minV).toFixed(1)} L${x(0).toFixed(1)},${y(minV).toFixed(1)} Z`;
 
-    const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
+    const ticks = [0, 0.5, 1].map((t) => ({
       val: Math.round(minV + t * span),
       y: y(minV + t * span),
     }));
@@ -218,7 +216,6 @@ export default function Projections({
       H,
       padL,
       padR,
-      padB,
       nominalPath,
       realPath,
       contribPath,
@@ -232,665 +229,641 @@ export default function Projections({
   const visibleGoals = goals.filter((g) => showArchived || !g.archived);
 
   return (
-    <div className="projections">
+    <>
       {error && (
-        <div className="error" role="alert">
-          {error}
-          <button className="text-button" onClick={() => setError("")}>
+        <div className="alert err" role="alert">
+          <span>{error}</span>
+          <button className="btn-text" onClick={() => setError("")}>
             Dismiss
           </button>
         </div>
       )}
       {notice && (
-        <div className="notice" role="status">
-          {notice}
-          <button className="text-button" onClick={() => setNotice("")}>
+        <div className="alert ok" role="status">
+          <span>{notice}</span>
+          <button className="btn-text" onClick={() => setNotice("")}>
             Dismiss
           </button>
         </div>
       )}
 
-      <section className="stats">
-        <article className="hero-stat">
-          <small>NET LIQUID SAVINGS</small>
-          <h2>{fmt(baseline.netLiquid)}</h2>
-          <p>
-            Cash & bank {fmt(baseline.liquidCash)} · Card debt{" "}
-            {fmt(baseline.creditDebt)}
-          </p>
+      <section className="metrics">
+        <article className="metric">
+          <span className="metric-label">Net Liquid</span>
+          <strong className="metric-val">{fmt(baseline.netLiquid)}</strong>
+          <span className="metric-sub">
+            Cash {fmt(baseline.liquidCash)} · Debt {fmt(baseline.creditDebt)}
+          </span>
         </article>
-        <article>
-          <small>AVG MONTHLY SAVINGS</small>
-          <h2 className={baseline.avgMonthlySavings < 0 ? "negative" : ""}>
+        <article className="metric">
+          <span className="metric-label">Monthly Surplus (Avg)</span>
+          <strong
+            className={`metric-val ${baseline.avgMonthlySavings < 0 ? "bad-text" : ""}`}
+          >
             {fmt(baseline.avgMonthlySavings)}
-          </h2>
-          <p>
-            Based on {baseline.monthsAnalyzed || 0} active{" "}
-            {baseline.monthsAnalyzed === 1 ? "month" : "months"}
-          </p>
+          </strong>
+          <span className="metric-sub">
+            {baseline.savingsRatePct}% savings rate
+          </span>
         </article>
-        <article>
-          <small>LEDGER SAVINGS RATE</small>
-          <h2>{baseline.savingsRatePct}%</h2>
-          <p>
-            Avg income {fmt(baseline.avgMonthlyIncome)} · Avg spend{" "}
-            {fmt(baseline.avgMonthlyExpenses)}
-          </p>
-        </article>
-        <article>
-          <small>EMERGENCY RUNWAY</small>
-          <h2>
+        <article className="metric">
+          <span className="metric-label">Runway</span>
+          <strong className="metric-val">
             {baseline.runwayMonths === null
               ? "—"
               : `${baseline.runwayMonths} mo`}
-          </h2>
-          <p>Liquid buffer at average spending</p>
+          </strong>
+          <span className="metric-sub">
+            At {fmt(baseline.avgMonthlyExpenses)}/mo spend
+          </span>
         </article>
       </section>
 
-      <section className="panel padded">
-        <div className="panel-heading">
+      <section className="card">
+        <div className="card-head">
           <div>
-            <small className="eyebrow">SAVINGS SIMULATOR</small>
-            <h2>Compound savings & inflation projection</h2>
-            <p>
-              Explore how monthly surplus, yield, and inflation compound over
-              time.
-            </p>
+            <h2>
+              Projected in {months} mo: {fmt(projection.endNominal)}
+            </h2>
+            <span className="cell-sub">
+              Real value {fmt(projection.endReal)} · Growth{" "}
+              {fmt(projection.totalInterest)}
+            </span>
           </div>
-          <div className="inline-actions">
+          <div className="row-actions">
+            <div className="seg">
+              {[
+                [12, "1Y"],
+                [36, "3Y"],
+                [60, "5Y"],
+                [120, "10Y"],
+              ].map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={months === Number(m) ? "active" : ""}
+                  onClick={() => setMonths(Number(m))}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
-              className="secondary small-btn"
+              className="btn-ghost btn-sm"
               onClick={resetToBaseline}
             >
-              Use ledger averages
+              Reset
             </button>
             <button
               type="button"
-              className="secondary small-btn"
+              className="btn-ghost btn-sm"
               onClick={downloadProjectionCsv}
             >
-              Export CSV ↗
+              CSV
             </button>
           </div>
         </div>
 
-        <div className="preset-bar">
-          <span>Horizon:</span>
-          {[
-            [12, "1 year"],
-            [36, "3 years"],
-            [60, "5 years"],
-            [120, "10 years"],
-            [240, "20 years"],
-          ].map(([m, label]) => (
-            <button
-              key={m}
-              type="button"
-              className={`small-btn ${months === Number(m) ? "" : "secondary"}`}
-              onClick={() => setMonths(Number(m))}
+        <div className="card-body">
+          <div className="form-grid-4" style={{ marginBottom: 18 }}>
+            <label>
+              Starting
+              <input
+                type="number"
+                step="0.01"
+                value={startingInput}
+                onChange={(e) => setStartingInput(e.target.value)}
+              />
+            </label>
+            <label>
+              Monthly income
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={incomeInput}
+                onChange={(e) => setIncomeInput(e.target.value)}
+              />
+            </label>
+            <label>
+              Monthly spend
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={expenseInput}
+                onChange={(e) => setExpenseInput(e.target.value)}
+              />
+            </label>
+            <label>
+              Annual yield (%)
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="100"
+                value={returnPct}
+                onChange={(e) => setReturnPct(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <div className="chart-wrap">
+            <svg
+              viewBox={`0 0 ${chart.W} ${chart.H}`}
+              role="img"
+              aria-label="Savings projection chart"
             >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="form-grid projection-inputs">
-          <label>
-            Starting savings
-            <input
-              type="number"
-              step="0.01"
-              value={startingInput}
-              onChange={(e) => setStartingInput(e.target.value)}
-            />
-          </label>
-          <label>
-            Monthly income
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              value={incomeInput}
-              onChange={(e) => setIncomeInput(e.target.value)}
-            />
-          </label>
-          <label>
-            Monthly expenses
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              value={expenseInput}
-              onChange={(e) => setExpenseInput(e.target.value)}
-            />
-          </label>
-          <label>
-            Annual return (%)
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              max="100"
-              value={returnPct}
-              onChange={(e) => setReturnPct(e.target.value)}
-            />
-          </label>
-          <label>
-            Annual inflation (%)
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              max="50"
-              value={inflationPct}
-              onChange={(e) => setInflationPct(e.target.value)}
-            />
-          </label>
-          <label>
-            Months
-            <input
-              type="number"
-              min="1"
-              max="600"
-              value={months}
-              onChange={(e) =>
-                setMonths(
-                  Math.max(1, Math.min(600, Number(e.target.value) || 12)),
-                )
-              }
-            />
-          </label>
-        </div>
-
-        <div className="projection-summary">
-          <div>
-            <small>MONTHLY SURPLUS</small>
-            <strong
-              className={projection.netMonthlySavings < 0 ? "negative" : ""}
-            >
-              {fmt(projection.netMonthlySavings)} ({projection.savingsRatePct}%)
-            </strong>
-          </div>
-          <div>
-            <small>PROJECTED NOMINAL ({months}M)</small>
-            <strong>{fmt(projection.endNominal)}</strong>
-          </div>
-          <div>
-            <small>INFLATION-ADJUSTED REAL</small>
-            <strong>{fmt(projection.endReal)}</strong>
-          </div>
-          <div>
-            <small>COMPOUND GROWTH</small>
-            <strong className="positive">
-              {fmt(projection.totalInterest)}
-            </strong>
-          </div>
-        </div>
-
-        <div className="chart-wrap">
-          <svg
-            viewBox={`0 0 ${chart.W} ${chart.H}`}
-            role="img"
-            aria-label="Savings projection chart"
-          >
-            {chart.ticks.map((t, i) => (
-              <g key={i}>
-                <line
-                  x1={chart.padL}
-                  x2={chart.W - chart.padR}
-                  y1={t.y}
-                  y2={t.y}
-                  stroke="#e4e8df"
-                  strokeDasharray="3,3"
-                />
-                <text
-                  x={chart.padL - 8}
-                  y={t.y + 4}
-                  textAnchor="end"
-                  fontSize="10"
-                  fill="#7a857e"
-                >
-                  {fmt(t.val)}
-                </text>
-              </g>
-            ))}
-            <path d={chart.areaPath} fill="#234f42" opacity="0.1" />
-            <path
-              d={chart.contribPath}
-              fill="none"
-              stroke="#98a092"
-              strokeWidth="1.8"
-              strokeDasharray="4,4"
-            />
-            <path
-              d={chart.realPath}
-              fill="none"
-              stroke="#7c9d65"
-              strokeWidth="2"
-              strokeDasharray="6,3"
-            />
-            <path
-              d={chart.nominalPath}
-              fill="none"
-              stroke="#234f42"
-              strokeWidth="2.5"
-            />
-            {[
-              0,
-              Math.floor(projection.points.length / 2),
-              projection.points.length - 1,
-            ].map((idx) => {
-              const pt = projection.points[idx];
-              if (!pt) return null;
-              return (
-                <text
-                  key={idx}
-                  x={chart.x(idx)}
-                  y={chart.H - 10}
-                  textAnchor={
-                    idx === 0
-                      ? "start"
-                      : idx === projection.points.length - 1
-                        ? "end"
-                        : "middle"
-                  }
-                  fontSize="10"
-                  fill="#7a857e"
-                >
-                  {pt.month}
-                </text>
-              );
-            })}
-          </svg>
-          <div className="chart-legend">
-            <span>
-              <i style={{ background: "#234f42" }} /> Nominal balance
-            </span>
-            <span>
-              <i style={{ background: "#7c9d65" }} /> Real (inflation-adjusted)
-            </span>
-            <span>
-              <i style={{ background: "#98a092" }} /> Principal + contributions
-            </span>
-          </div>
-        </div>
-
-        <form onSubmit={saveScenario} className="scenario-save-row">
-          <input
-            placeholder="Scenario name (e.g. Aggressive 20% saving)"
-            value={scenarioName}
-            onChange={(e) => setScenarioName(e.target.value)}
-            required
-          />
-          <button disabled={busy || !online}>Save scenario</button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => setShowSchedule((s) => !s)}
-          >
-            {showSchedule ? "Hide schedule" : "Show schedule"}
-          </button>
-        </form>
-
-        {scenarios.length > 0 && (
-          <div className="scenario-chips">
-            {scenarios.map((s) => (
-              <div key={s.id} className="scenario-chip">
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => {
-                    setMonths(s.months);
-                    setIncomeInput((s.monthly_income / 100).toFixed(2));
-                    setExpenseInput((s.monthly_expenses / 100).toFixed(2));
-                    setReturnPct((s.annual_return_bps / 100).toFixed(1));
-                    setInflationPct((s.annual_inflation_bps / 100).toFixed(1));
-                    if (s.starting_savings !== null) {
-                      setStartingInput((s.starting_savings / 100).toFixed(2));
+              {chart.ticks.map((t, i) => (
+                <g key={i}>
+                  <line
+                    x1={chart.padL}
+                    x2={chart.W - chart.padR}
+                    y1={t.y}
+                    y2={t.y}
+                    stroke="var(--border)"
+                    strokeDasharray="3,3"
+                  />
+                  <text
+                    x={chart.padL - 8}
+                    y={t.y + 4}
+                    textAnchor="end"
+                    fontSize="10"
+                    fill="var(--muted)"
+                  >
+                    {fmt(t.val)}
+                  </text>
+                </g>
+              ))}
+              <path d={chart.areaPath} fill="var(--text)" opacity="0.06" />
+              <path
+                d={chart.contribPath}
+                fill="none"
+                stroke="var(--subtle)"
+                strokeWidth="1.5"
+                strokeDasharray="4,4"
+              />
+              <path
+                d={chart.realPath}
+                fill="none"
+                stroke="var(--ok)"
+                strokeWidth="1.8"
+                strokeDasharray="5,3"
+              />
+              <path
+                d={chart.nominalPath}
+                fill="none"
+                stroke="var(--text)"
+                strokeWidth="2.2"
+              />
+              {[
+                0,
+                Math.floor(projection.points.length / 2),
+                projection.points.length - 1,
+              ].map((idx) => {
+                const pt = projection.points[idx];
+                if (!pt) return null;
+                return (
+                  <text
+                    key={idx}
+                    x={chart.x(idx)}
+                    y={chart.H - 6}
+                    textAnchor={
+                      idx === 0
+                        ? "start"
+                        : idx === projection.points.length - 1
+                          ? "end"
+                          : "middle"
                     }
-                    setNotice(`Loaded scenario "${s.name}".`);
-                  }}
-                >
-                  {s.name} ({s.months}m)
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Delete scenario ${s.name}`}
-                  className="text-button"
-                  onClick={() => {
-                    api(`/projections/scenarios/${s.id}/delete`, {})
-                      .then(() => loadProjections())
-                      .catch((e) => setError((e as Error).message));
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
+                    fontSize="10"
+                    fill="var(--muted)"
+                  >
+                    {pt.month}
+                  </text>
+                );
+              })}
+            </svg>
+            <div className="chart-legend">
+              <span>
+                <i style={{ background: "var(--text)" }} /> Nominal
+              </span>
+              <span>
+                <i style={{ background: "var(--ok)" }} /> Inflation-adjusted
+              </span>
+              <span>
+                <i style={{ background: "var(--subtle)" }} /> Contributions
+              </span>
+            </div>
           </div>
-        )}
 
-        {showSchedule && (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>MONTH</th>
-                  <th>NOMINAL BALANCE</th>
-                  <th>REAL BALANCE</th>
-                  <th>CONTRIBUTIONS</th>
-                  <th>COMPOUND GROWTH</th>
-                </tr>
-              </thead>
-              <tbody>
-                {projection.points
-                  .filter(
-                    (p) =>
-                      projection.points.length <= 25 ||
-                      p.monthIndex === 0 ||
-                      p.monthIndex % 6 === 0 ||
-                      p.monthIndex === projection.points.length - 1,
-                  )
-                  .map((p) => (
-                    <tr key={p.monthIndex}>
-                      <td>
-                        {p.month} <small>Month {p.monthIndex}</small>
-                      </td>
-                      <td>{fmt(p.nominalBalance)}</td>
-                      <td>{fmt(p.realBalance)}</td>
-                      <td>{fmt(p.cumulativeContributions)}</td>
-                      <td className="positive">{fmt(p.cumulativeInterest)}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+          <details
+            className="collapse-box"
+            style={{ marginTop: 16, marginBottom: 0 }}
+          >
+            <summary>Inflation, saved scenarios & schedule</summary>
+            <div className="form-grid" style={{ marginBottom: 14 }}>
+              <label>
+                Annual inflation (%)
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="50"
+                  value={inflationPct}
+                  onChange={(e) => setInflationPct(e.target.value)}
+                />
+              </label>
+              <label>
+                Custom months (1–600)
+                <input
+                  type="number"
+                  min="1"
+                  max="600"
+                  value={months}
+                  onChange={(e) =>
+                    setMonths(
+                      Math.max(1, Math.min(600, Number(e.target.value) || 12)),
+                    )
+                  }
+                />
+              </label>
+            </div>
+
+            <form onSubmit={saveScenario} style={{ marginBottom: 14 }}>
+              <div className="row-actions">
+                <input
+                  style={{ flex: 1 }}
+                  placeholder="Scenario name…"
+                  value={scenarioName}
+                  onChange={(e) => setScenarioName(e.target.value)}
+                  required
+                />
+                <button disabled={busy || !online}>Save scenario</button>
+              </div>
+            </form>
+
+            {scenarios.length > 0 && (
+              <div className="row-actions" style={{ marginBottom: 14 }}>
+                {scenarios.map((s) => (
+                  <span key={s.id} className="chip">
+                    <button
+                      type="button"
+                      className="btn-text btn-sm"
+                      onClick={() => {
+                        setMonths(s.months);
+                        setIncomeInput((s.monthly_income / 100).toFixed(2));
+                        setExpenseInput((s.monthly_expenses / 100).toFixed(2));
+                        setReturnPct((s.annual_return_bps / 100).toFixed(1));
+                        setInflationPct(
+                          (s.annual_inflation_bps / 100).toFixed(1),
+                        );
+                        if (s.starting_savings !== null) {
+                          setStartingInput(
+                            (s.starting_savings / 100).toFixed(2),
+                          );
+                        }
+                      }}
+                    >
+                      {s.name}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${s.name}`}
+                      className="btn-text btn-sm"
+                      onClick={() => {
+                        api(`/projections/scenarios/${s.id}/delete`, {})
+                          .then(() => loadProjections())
+                          .catch((e) => setError((e as Error).message));
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Month</th>
+                    <th className="num">Nominal</th>
+                    <th className="num">Real</th>
+                    <th className="num">Contributions</th>
+                    <th className="num">Growth</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {projection.points
+                    .filter(
+                      (p) =>
+                        projection.points.length <= 25 ||
+                        p.monthIndex === 0 ||
+                        p.monthIndex % 6 === 0 ||
+                        p.monthIndex === projection.points.length - 1,
+                    )
+                    .map((p) => (
+                      <tr key={p.monthIndex}>
+                        <td>{p.month}</td>
+                        <td className="num">{fmt(p.nominalBalance)}</td>
+                        <td className="num">{fmt(p.realBalance)}</td>
+                        <td className="num">
+                          {fmt(p.cumulativeContributions)}
+                        </td>
+                        <td className="num ok-text">
+                          {fmt(p.cumulativeInterest)}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </div>
       </section>
 
-      <section className="panel padded">
-        <div className="panel-heading">
-          <div>
-            <small className="eyebrow">SAVINGS GOALS</small>
-            <h2>Target milestones</h2>
-            <p>
-              Track progress manually or link a goal directly to a savings
-              account balance.
-            </p>
-          </div>
-          <div className="inline-actions">
+      <section className="card">
+        <div className="card-head">
+          <h2>Savings goals</h2>
+          <div className="row-actions">
+            {goals.some((g) => g.archived) && (
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => setShowArchived((s) => !s)}
+              >
+                {showArchived ? "Hide archived" : "Archived"}
+              </button>
+            )}
             <button
               type="button"
-              className="secondary small-btn"
-              onClick={() => setShowArchived((s) => !s)}
-            >
-              {showArchived ? "Hide archived" : "Show archived"}
-            </button>
-            <button
-              type="button"
+              className="btn-sm"
               onClick={() => {
                 setEditingGoal(null);
                 setGoalFormOpen((v) => !v);
               }}
             >
-              ＋ New savings goal
+              + Goal
             </button>
           </div>
         </div>
 
-        {goalFormOpen && (
-          <form
-            className="goal-form"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setBusy(true);
-              setError("");
-              const f = new FormData(e.currentTarget);
-              try {
-                if (!online) throw Error("Reconnect before saving");
-                const payload = {
-                  name: String(f.get("name") || "").trim(),
-                  target_amount: toMinor(String(f.get("target_amount") || "0")),
-                  current_amount: toMinor(
-                    String(f.get("current_amount") || "0"),
-                  ),
-                  monthly_contribution: toMinor(
-                    String(f.get("monthly_contribution") || "0"),
-                  ),
-                  annual_yield_bps: Math.round(
-                    Number(f.get("annual_yield") || 0) * 100,
-                  ),
-                  target_date: String(f.get("target_date") || "") || null,
-                  account_id: String(f.get("account_id") || "") || null,
-                  notes: String(f.get("notes") || ""),
-                  ...(editingGoal
-                    ? { archived: f.get("archived") === "on" }
-                    : {}),
-                };
-                if (editingGoal) {
-                  await api(
-                    `/projections/goals/${editingGoal.id}/update`,
-                    payload,
-                  );
-                  setNotice("Savings goal updated.");
-                } else {
-                  await api("/projections/goals", payload);
-                  setNotice("Savings goal created.");
-                }
-                setGoalFormOpen(false);
-                setEditingGoal(null);
-                await loadProjections();
-              } catch (err) {
-                setError((err as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <div className="form-grid">
-              <label>
-                Goal name
-                <input
-                  name="name"
-                  required
-                  defaultValue={editingGoal?.name || ""}
-                />
-              </label>
-              <label>
-                Target amount
-                <input
-                  name="target_amount"
-                  type="number"
-                  step="0.01"
-                  required
-                  defaultValue={
-                    editingGoal
-                      ? (editingGoal.target_amount / 100).toFixed(2)
-                      : ""
+        <div className="card-body">
+          {goalFormOpen && (
+            <form
+              style={{
+                marginBottom: 20,
+                paddingBottom: 20,
+                borderBottom: "1px solid var(--border)",
+              }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setBusy(true);
+                setError("");
+                const f = new FormData(e.currentTarget);
+                try {
+                  if (!online) throw Error("Reconnect before saving");
+                  const payload = {
+                    name: String(f.get("name") || "").trim(),
+                    target_amount: toMinor(
+                      String(f.get("target_amount") || "0"),
+                    ),
+                    current_amount: toMinor(
+                      String(f.get("current_amount") || "0"),
+                    ),
+                    monthly_contribution: toMinor(
+                      String(f.get("monthly_contribution") || "0"),
+                    ),
+                    annual_yield_bps: Math.round(
+                      Number(f.get("annual_yield") || 0) * 100,
+                    ),
+                    target_date: String(f.get("target_date") || "") || null,
+                    account_id: String(f.get("account_id") || "") || null,
+                    notes: String(f.get("notes") || ""),
+                    ...(editingGoal
+                      ? { archived: f.get("archived") === "on" }
+                      : {}),
+                  };
+                  if (editingGoal) {
+                    await api(
+                      `/projections/goals/${editingGoal.id}/update`,
+                      payload,
+                    );
+                    setNotice("Goal updated.");
+                  } else {
+                    await api("/projections/goals", payload);
+                    setNotice("Goal created.");
                   }
-                />
-              </label>
-              <label>
-                Current amount saved
-                <input
-                  name="current_amount"
-                  type="number"
-                  step="0.01"
-                  required
-                  defaultValue={
-                    editingGoal
-                      ? (editingGoal.current_amount / 100).toFixed(2)
-                      : "0"
-                  }
-                />
-              </label>
-              <label>
-                Monthly contribution
-                <input
-                  name="monthly_contribution"
-                  type="number"
-                  step="0.01"
-                  required
-                  defaultValue={
-                    editingGoal
-                      ? (editingGoal.monthly_contribution / 100).toFixed(2)
-                      : "0"
-                  }
-                />
-              </label>
-              <label>
-                Expected annual yield (%)
-                <input
-                  name="annual_yield"
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="100"
-                  defaultValue={
-                    editingGoal
-                      ? (editingGoal.annual_yield_bps / 100).toFixed(1)
-                      : "3.0"
-                  }
-                />
-              </label>
-              <label>
-                Target date (optional)
-                <input
-                  name="target_date"
-                  type="date"
-                  defaultValue={editingGoal?.target_date || ""}
-                />
-              </label>
-              <label>
-                Link to account balance (optional)
-                <select
-                  name="account_id"
-                  defaultValue={editingGoal?.account_id || ""}
-                >
-                  <option value="">Track manually</option>
-                  {activeAccounts.map((a: Row) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name} ({fmt(a.balance)})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Notes
-                <input name="notes" defaultValue={editingGoal?.notes || ""} />
-              </label>
-            </div>
-            {editingGoal && (
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  name="archived"
-                  defaultChecked={editingGoal.archived}
-                />
-                Archive this goal
-              </label>
-            )}
-            <div className="inline-actions">
-              <button disabled={busy || !online}>
-                {editingGoal ? "Update goal" : "Create goal"}
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => {
                   setGoalFormOpen(false);
                   setEditingGoal(null);
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
+                  await loadProjections();
+                } catch (err) {
+                  setError((err as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <div className="form-grid">
+                <label>
+                  Name
+                  <input
+                    name="name"
+                    required
+                    defaultValue={editingGoal?.name || ""}
+                  />
+                </label>
+                <label>
+                  Target amount
+                  <input
+                    name="target_amount"
+                    type="number"
+                    step="0.01"
+                    required
+                    defaultValue={
+                      editingGoal
+                        ? (editingGoal.target_amount / 100).toFixed(2)
+                        : ""
+                    }
+                  />
+                </label>
+                <label>
+                  Current saved
+                  <input
+                    name="current_amount"
+                    type="number"
+                    step="0.01"
+                    required
+                    defaultValue={
+                      editingGoal
+                        ? (editingGoal.current_amount / 100).toFixed(2)
+                        : "0"
+                    }
+                  />
+                </label>
+                <label>
+                  Monthly contribution
+                  <input
+                    name="monthly_contribution"
+                    type="number"
+                    step="0.01"
+                    required
+                    defaultValue={
+                      editingGoal
+                        ? (editingGoal.monthly_contribution / 100).toFixed(2)
+                        : "0"
+                    }
+                  />
+                </label>
+                <label>
+                  Yield (%)
+                  <input
+                    name="annual_yield"
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="100"
+                    defaultValue={
+                      editingGoal
+                        ? (editingGoal.annual_yield_bps / 100).toFixed(1)
+                        : "3.0"
+                    }
+                  />
+                </label>
+                <label>
+                  Target date
+                  <input
+                    name="target_date"
+                    type="date"
+                    defaultValue={editingGoal?.target_date || ""}
+                  />
+                </label>
+                <label>
+                  Linked account
+                  <select
+                    name="account_id"
+                    defaultValue={editingGoal?.account_id || ""}
+                  >
+                    <option value="">Manual</option>
+                    {activeAccounts.map((a: Row) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} ({fmt(a.balance)})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Notes
+                  <input name="notes" defaultValue={editingGoal?.notes || ""} />
+                </label>
+              </div>
+              {editingGoal && (
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    name="archived"
+                    defaultChecked={editingGoal.archived}
+                  />
+                  Archive goal
+                </label>
+              )}
+              <div className="row-actions">
+                <button disabled={busy || !online}>
+                  {editingGoal ? "Update" : "Create"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => {
+                    setGoalFormOpen(false);
+                    setEditingGoal(null);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
 
-        {loading ? (
-          <p>Loading goals…</p>
-        ) : visibleGoals.length ? (
-          <div className="goal-grid">
-            {visibleGoals.map((g) => {
-              const linkedAcct = g.account_id
-                ? (data.accounts || []).find((a: Row) => a.id === g.account_id)
-                : null;
-              const ev = evaluateGoal(
-                g,
-                today.slice(0, 7),
-                linkedAcct ? linkedAcct.balance : undefined,
-              );
-              return (
-                <article className="goal-card" key={g.id}>
-                  <div className="goal-head">
-                    <div>
-                      <small>
-                        {g.archived ? "ARCHIVED · " : ""}
-                        {linkedAcct
-                          ? `Linked to ${linkedAcct.name}`
-                          : "Manual balance"}
-                      </small>
-                      <h3>{g.name}</h3>
+          {loading ? (
+            <p className="hint">Loading…</p>
+          ) : visibleGoals.length ? (
+            <div className="card-grid-2">
+              {visibleGoals.map((g) => {
+                const linkedAcct = g.account_id
+                  ? (data.accounts || []).find(
+                      (a: Row) => a.id === g.account_id,
+                    )
+                  : null;
+                const ev = evaluateGoal(
+                  g,
+                  today.slice(0, 7),
+                  linkedAcct ? linkedAcct.balance : undefined,
+                );
+                return (
+                  <article className="acc-card" key={g.id}>
+                    <div className="acc-card-top">
+                      <div>
+                        <h3>{g.name}</h3>
+                        <span className="cell-sub">
+                          {linkedAcct ? linkedAcct.name : "Manual"} · +
+                          {fmt(g.monthly_contribution)}/mo
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-text btn-sm"
+                        onClick={() => {
+                          setEditingGoal(g);
+                          setGoalFormOpen(true);
+                        }}
+                      >
+                        Edit
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className="text-button"
-                      onClick={() => {
-                        setEditingGoal(g);
-                        setGoalFormOpen(true);
-                      }}
+                    <div
+                      className="row-actions"
+                      style={{ justifyContent: "space-between" }}
                     >
-                      Edit
-                    </button>
-                  </div>
-                  <div className="goal-amounts">
-                    <b>{fmt(ev.currentAmount)}</b>
-                    <span>
-                      of {fmt(g.target_amount)} ({ev.progressPct}%)
-                    </span>
-                  </div>
-                  <div className="progress">
-                    <i style={{ width: `${ev.progressPct}%` }} />
-                  </div>
-                  <div className="goal-meta">
-                    <span>
-                      +{fmt(g.monthly_contribution)}/mo ·{" "}
-                      {(g.annual_yield_bps / 100).toFixed(1)}% APY
-                    </span>
-                    <span>
-                      {ev.remaining === 0
-                        ? "Goal reached ✓"
-                        : ev.projectedMonth
-                          ? `Est. completion: ${ev.projectedMonth}`
-                          : "Add contribution to reach target"}
-                    </span>
-                    {g.target_date &&
-                      ev.requiredMonthlyForTargetDate !== null && (
-                        <span className={ev.onTrack ? "positive" : "warning"}>
-                          Target {g.target_date} · Needs{" "}
-                          {fmt(ev.requiredMonthlyForTargetDate)}/mo (
-                          {ev.onTrack ? "On track ✓" : "Behind"})
+                      <strong>{fmt(ev.currentAmount)}</strong>
+                      <span className="cell-sub">
+                        of {fmt(g.target_amount)} ({ev.progressPct}%)
+                      </span>
+                    </div>
+                    <div className="progress wide">
+                      <i style={{ width: `${ev.progressPct}%` }} />
+                    </div>
+                    <div
+                      className="row-actions"
+                      style={{ justifyContent: "space-between" }}
+                    >
+                      <span className="cell-sub">
+                        {ev.remaining === 0
+                          ? "Reached"
+                          : ev.projectedMonth
+                            ? `Est. ${ev.projectedMonth}`
+                            : "Add contribution"}
+                      </span>
+                      {g.target_date && ev.onTrack !== null && (
+                        <span className={`pill ${ev.onTrack ? "ok" : "warn"}`}>
+                          {ev.onTrack ? "On track" : "Behind"}
                         </span>
                       )}
-                    {g.notes && <small>{g.notes}</small>}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="empty">
-            <h3>Give future savings a destination.</h3>
-            <p>
-              Add an emergency fund, down-payment, or travel goal to track
-              projected completion dates.
-            </p>
-          </div>
-        )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="empty">
+              <h3>No goals yet</h3>
+              <p>Create a savings target to track progress over time.</p>
+            </div>
+          )}
+        </div>
       </section>
-    </div>
+    </>
   );
 }
