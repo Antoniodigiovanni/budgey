@@ -19,7 +19,7 @@ try {
     const h = randomUUID();
     run(
       db,
-      "INSERT INTO households(id,owner,name,currency,timezone,starting_funds,demo) VALUES(?,?,'Demo household','EUR','Europe/Rome',320000,1)",
+      "INSERT INTO households(id,owner,name,currency,timezone,starting_funds,demo) VALUES(?,?,'Demo household','EUR','Europe/Rome',0,1)",
       [h, actor],
     );
     const now = new Date();

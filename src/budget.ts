@@ -1,5 +1,6 @@
 export type BudgetState = {
   household: { starting_funds: number };
+  accounts?: { opening_date?: string; opening_balance?: number }[];
   categories: any[];
   targets: any[];
   allocations: any[];
@@ -80,10 +81,14 @@ export function calculate(state: BudgetState, month: string) {
       ],
     };
   });
+  const openingFunds = (state.accounts || [])
+    .filter((a) => !a.opening_date || a.opening_date <= end)
+    .reduce((n, a) => n + Number(a.opening_balance || 0), 0);
   return {
     categories,
     unassigned:
       state.household.starting_funds +
+      openingFunds +
       tx
         .filter((t) => t.kind === "income" && t.date <= end)
         .reduce((n, t) => n + t.amount, 0) -

@@ -167,3 +167,37 @@ test("CSV export neutralizes spreadsheet formulas and preserves actual numeric m
   assert.equal(csvCell(-1250), '"-1250"');
   assert.equal(csvCell('Café, "corner"'), '"Café, ""corner"""');
 });
+
+test("account opening balances fund Unassigned respecting opening dates and net credit debt", () => {
+  const s = {
+    household: { starting_funds: 0 },
+    accounts: [
+      { opening_date: "2026-01-01", opening_balance: 300000 },
+      { opening_date: "2026-01-01", opening_balance: 20000 },
+      { opening_date: "2026-01-01", opening_balance: -50000 },
+      { opening_date: "2026-03-01", opening_balance: 100000 },
+    ],
+    categories: [{ id: "food", rollover: true }],
+    targets: [],
+    allocations: [] as any[],
+    transactions: [] as any[],
+  };
+  assert.equal(calculate(s, "2026-01").unassigned, 270000);
+  assert.equal(calculate(s, "2026-03").unassigned, 370000);
+
+  s.allocations.push({
+    category_id: "food",
+    month: "2026-01-01",
+    amount: 100000,
+  });
+  s.transactions.push({
+    kind: "expense",
+    date: "2026-01-10",
+    amount: 30000,
+    splits: [{ category_id: "food", amount: 30000 }],
+  });
+  const jan = calculate(s, "2026-01");
+  assert.equal(jan.unassigned, 170000);
+  assert.equal(jan.available, 70000);
+  assert.equal(jan.unassigned + jan.available, 240000);
+});

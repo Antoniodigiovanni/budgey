@@ -509,7 +509,7 @@ export default function App({
                 name: f.get("name"),
                 currency: f.get("currency"),
                 timezone: f.get("timezone"),
-                starting_funds: toMinor(f.get("starting_funds")),
+                starting_funds: 0,
               }),
             )}
           >
@@ -523,14 +523,13 @@ export default function App({
                   ))}
                 </select>
               </label>
-              {field("Starting funds", "starting_funds", "number", "0")}
+              {field(
+                "Timezone",
+                "timezone",
+                "text",
+                Intl.DateTimeFormat().resolvedOptions().timeZone,
+              )}
             </div>
-            {field(
-              "Timezone",
-              "timezone",
-              "text",
-              Intl.DateTimeFormat().resolvedOptions().timeZone,
-            )}
             <button disabled={busy || !online}>Continue</button>
             {error && (
               <p role="alert" className="bad-text hint">
