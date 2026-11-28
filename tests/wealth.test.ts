@@ -212,3 +212,26 @@ test("currency display preserves cents even at safe integer limits", async () =>
   );
   assert.equal(formatWealthMoney(-1, "GBP", "en-GB"), "-£0.01");
 });
+
+test("cost basis, average cost, realized gain, unrealized gain, and dividends calculate accurately", () => {
+  const events = [
+    event("buy", "2026-01-02", 10000, "1", "i", 100), // cost 10100 for 1 unit
+    event("buy", "2026-01-03", 11000, "1", "i", 100), // total cost 21200 for 2 units (avg 10600)
+    event("sell", "2026-01-04", 12500, "1", "i", 100), // proceeds 12400 - soldCost 10600 = realized +1800; remaining cost 10600
+    event("dividend", "2026-01-05", 250),
+  ];
+  const r = portfolio(
+    { ...p, opening_cash: 30000 },
+    events,
+    [{ id: "p1", instrument_id: "i", date: "2026-01-06", amount: 12000 }],
+    "2026-01-31",
+  );
+  assert.equal(r.realized_gain, 1800);
+  assert.equal(r.dividends, 250);
+  assert.equal(r.cost_basis, 10600);
+  assert.equal(r.holdings[0].avg_cost, 10600);
+  assert.equal(r.holdings[0].value, 12000);
+  assert.equal(r.holdings[0].unrealized_gain, 1400);
+  assert.equal(r.unrealized_gain, 1400);
+  assert.equal(r.unrealized_gain_pct, 13.2);
+});

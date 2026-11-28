@@ -83,7 +83,12 @@ export function portfolio(
   date: string,
 ) {
   let cash = BigInt(p.opening_cash);
+  let netContributed = BigInt(p.opening_cash);
+  let realizedGain = 0n;
+  let dividends = 0n;
   const held = new Map<string, bigint>();
+  const costBasis = new Map<string, bigint>();
+
   for (const e of events
     .filter((e) => e.portfolio_id === p.id && e.date <= date)
     .sort((a, b) => a.date.localeCompare(b.date))) {
@@ -95,16 +100,36 @@ export function portfolio(
     const id = e.instrument_id || "";
     if (e.kind === "buy") {
       held.set(id, (held.get(id) || 0n) + n);
+      costBasis.set(id, (costBasis.get(id) || 0n) + amount + fees);
       cash -= amount + fees;
     } else if (e.kind === "sell") {
-      if ((held.get(id) || 0n) < n)
-        throw Error("Cannot sell more units than held");
-      held.set(id, held.get(id)! - n);
+      const prevUnits = held.get(id) || 0n;
+      if (prevUnits < n) throw Error("Cannot sell more units than held");
+      const prevBasis = costBasis.get(id) || 0n;
+      const soldCost =
+        n === prevUnits
+          ? prevBasis
+          : (prevBasis * n + prevUnits / 2n) / prevUnits;
+      realizedGain += amount - fees - soldCost;
+      costBasis.set(id, prevBasis - soldCost);
+      held.set(id, prevUnits - n);
       cash += amount - fees;
-    } else cash += ["deposit", "dividend"].includes(e.kind) ? amount : -amount;
+    } else if (e.kind === "dividend") {
+      cash += amount;
+      dividends += amount;
+    } else if (e.kind === "fee") {
+      cash -= amount;
+    } else if (e.kind === "deposit") {
+      cash += amount;
+      netContributed += amount;
+    } else if (e.kind === "withdrawal") {
+      cash -= amount;
+      netContributed -= amount;
+    }
     if (cash < 0n) throw Error("Insufficient portfolio cash");
     money(cash);
   }
+
   const holdings = [...held]
     .filter(([, n]) => n > 0n)
     .map(([id, n]) => {
@@ -112,19 +137,56 @@ export function portfolio(
         prices.filter((x) => x.instrument_id === id),
         date,
       );
+      const cb = costBasis.get(id) || 0n;
+      const val = price
+        ? money((n * BigInt(price.amount) + 500000n) / 1000000n)
+        : null;
+      const unrealized = val !== null ? money(BigInt(val) - cb) : null;
+      const unrealizedPct =
+        unrealized !== null && cb > 0n
+          ? Math.round((Number(unrealized) / Number(cb)) * 1000) / 10
+          : null;
       return {
         instrument_id: id,
         units: units(n),
         price_date: price?.date || null,
-        value: price
-          ? money((n * BigInt(price.amount) + 500000n) / 1000000n)
-          : null,
+        value: val,
+        cost_basis: money(cb),
+        avg_cost: money((cb * 1000000n + n / 2n) / n),
+        unrealized_gain: unrealized,
+        unrealized_gain_pct: unrealizedPct,
       };
     });
-  const value = holdings.some((x) => x.value === null)
+
+  const activeCostBasis = holdings.reduce(
+    (s, x) => s + BigInt(x.cost_basis),
+    0n,
+  );
+  const holdingsValue = holdings.some((x) => x.value === null)
     ? null
-    : money(cash + holdings.reduce((s, x) => s + BigInt(x.value!), 0n));
-  return { id: p.id, name: p.name, cash: money(cash), holdings, value };
+    : holdings.reduce((s, x) => s + BigInt(x.value!), 0n);
+  const value = holdingsValue === null ? null : money(cash + holdingsValue);
+  const unrealizedGain =
+    holdingsValue === null ? null : money(holdingsValue - activeCostBasis);
+  const unrealizedGainPct =
+    unrealizedGain !== null && activeCostBasis > 0n
+      ? Math.round((Number(unrealizedGain) / Number(activeCostBasis)) * 1000) /
+        10
+      : null;
+
+  return {
+    id: p.id,
+    name: p.name,
+    cash: money(cash),
+    holdings,
+    value,
+    cost_basis: money(activeCostBasis),
+    unrealized_gain: unrealizedGain,
+    unrealized_gain_pct: unrealizedGainPct,
+    realized_gain: money(realizedGain),
+    dividends: money(dividends),
+    net_contributed: money(netContributed),
+  };
 }
 export function balanceSheet(d: WealthData, date: string) {
   const rows: {

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { all, get, run } from "./db.js";
-import { audit, date, minor } from "./ledger.js";
+import { audit, date, minor, post } from "./ledger.js";
 import { InputError } from "./domain.js";
 import {
   balanceSheet,
@@ -143,11 +143,22 @@ export function loadWealth(db: DatabaseSync, h: string): WealthData {
 export function wealthState(db: DatabaseSync, h: string, asOf: unknown) {
   const day = dated.date.parse(asOf);
   const data = loadWealth(db, h);
+  const transfers = all<Record<string, unknown>>(
+    db,
+    `SELECT wt.*, p.name AS portfolio_name, a.name AS account_name
+     FROM wealth_transfers wt
+     JOIN wealth_portfolios p ON p.id=wt.portfolio_id
+     JOIN accounts a ON a.id=wt.account_id
+     WHERE wt.household_id=?
+     ORDER BY wt.date DESC, wt.created_at DESC`,
+    [h],
+  );
   try {
     return {
       data,
       snapshot: balanceSheet(data, day),
       history: history(data, day),
+      transfers,
     };
   } catch (e) {
     throw new InputError((e as Error).message);
@@ -219,3 +230,105 @@ export function createWealth(
 }
 
 export const wealthResources = Object.keys(schemas) as WealthResource[];
+
+const transferSchema = z
+  .object({
+    portfolio_id: id,
+    account_id: id,
+    direction: z.enum(["to_portfolio", "from_portfolio"]),
+    date: dated.date,
+    amount: minor.positive(),
+    category_id: id.optional(),
+    memo: z.string().max(500).default(""),
+  })
+  .strict()
+  .superRefine((v, c) => {
+    if (v.direction === "to_portfolio" && !v.category_id) {
+      c.addIssue({
+        code: "custom",
+        message: "Choose an envelope for brokerage funding",
+      });
+    }
+  });
+
+export function createLinkedTransfer(
+  db: DatabaseSync,
+  h: string,
+  actor: string,
+  input: unknown,
+) {
+  const b = transferSchema.parse(input);
+  const p = get<{ id: string; name: string }>(
+    db,
+    "SELECT id,name FROM wealth_portfolios WHERE household_id=? AND id=?",
+    [h, b.portfolio_id],
+  );
+  if (!p) throw new InputError("Portfolio missing");
+
+  const a = get<{ id: string; name: string }>(
+    db,
+    "SELECT id,name FROM accounts WHERE household_id=? AND id=? AND archived=0",
+    [h, b.account_id],
+  );
+  if (!a) throw new InputError("Account missing or archived");
+
+  const event = createWealth(db, h, actor, "events", {
+    portfolio_id: b.portfolio_id,
+    kind: b.direction === "to_portfolio" ? "deposit" : "withdrawal",
+    date: b.date,
+    amount: b.amount,
+  });
+
+  const tx = post(
+    db,
+    h,
+    actor,
+    {
+      kind: b.direction === "to_portfolio" ? "expense" : "income",
+      date: b.date,
+      payee:
+        b.direction === "to_portfolio"
+          ? `Transfer to ${p.name}`
+          : `Transfer from ${p.name}`,
+      memo: b.memo || "Linked brokerage transfer",
+      amount: b.amount,
+      account_id: b.account_id,
+      splits:
+        b.direction === "to_portfolio"
+          ? [{ category_id: b.category_id!, amount: b.amount }]
+          : [],
+    },
+    "wealth-transfer",
+  );
+
+  const transferId = randomUUID();
+  run(
+    db,
+    "INSERT INTO wealth_transfers(id,household_id,portfolio_id,account_id,wealth_event_id,transaction_id,direction,date,amount) VALUES(?,?,?,?,?,?,?,?,?)",
+    [
+      transferId,
+      h,
+      b.portfolio_id,
+      b.account_id,
+      event.id,
+      tx.id,
+      b.direction,
+      b.date,
+      b.amount,
+    ],
+  );
+
+  audit(db, h, actor, "wealth-transfer", "wealth_transfer:" + transferId, {
+    ...b,
+    wealth_event_id: event.id,
+    transaction_id: tx.id,
+  });
+
+  return {
+    id: transferId,
+    wealth_event_id: event.id,
+    transaction_id: tx.id,
+    direction: b.direction,
+    amount: b.amount,
+  };
+}

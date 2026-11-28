@@ -35,7 +35,13 @@ import {
 } from "./auth.js";
 import { audit, date, minor, moveAllocation, post } from "./ledger.js";
 import { mappingSchema, parseImport } from "./imports.js";
-import { createWealth, wealthResources, wealthState } from "./wealth.js";
+import {
+  createLinkedTransfer,
+  createWealth,
+  wealthResources,
+  wealthState,
+} from "./wealth.js";
+import { commitBrokerImport, previewBrokerImport } from "./wealth-imports.js";
 import {
   createGoal,
   createScenario,
@@ -43,6 +49,12 @@ import {
   listProjections,
   updateGoal,
 } from "./projections.js";
+import {
+  archiveInstallmentPlan,
+  createInstallmentPlan,
+  listInstallments,
+  payInstallment,
+} from "./installments.js";
 import { csvCell } from "./export.js";
 import { buildJournal, buildTrialBalance } from "../src/accounting.js";
 
@@ -134,6 +146,8 @@ function loadLedgerState(db: DatabaseSync, h: string) {
     [h],
   );
 
+  const installments = listInstallments(db, h);
+
   return {
     accounts,
     categories,
@@ -143,6 +157,7 @@ function loadLedgerState(db: DatabaseSync, h: string) {
     profiles,
     batches,
     reconciliations,
+    installments,
   };
 }
 
@@ -173,7 +188,7 @@ export async function createApp(
     try {
       const r = get<{ name: string }>(
         db,
-        "SELECT name FROM schema_migrations WHERE name='003_projections.sql'",
+        "SELECT name FROM schema_migrations WHERE name='005_broker_links.sql'",
       );
       if (!r) throw Error("Migration pending");
       res.json({ status: "ready" });
@@ -482,6 +497,22 @@ export async function createApp(
     );
   }
 
+  app.post("/api/wealth/transfers", (req, res) =>
+    write(req, res, (h) =>
+      createLinkedTransfer(db, h, res.locals.actor, req.body),
+    ),
+  );
+
+  app.post("/api/wealth/import/preview", (req, res) =>
+    write(req, res, (h) => previewBrokerImport(db, h, req.body)),
+  );
+
+  app.post("/api/wealth/import/commit", (req, res) =>
+    write(req, res, (h) =>
+      commitBrokerImport(db, h, res.locals.actor, req.body),
+    ),
+  );
+
   app.get("/api/projections", (_req, res) => {
     res.json(listProjections(db, res.locals.household.id));
   });
@@ -503,6 +534,30 @@ export async function createApp(
   app.post("/api/projections/scenarios/:id/delete", (req, res) =>
     write(req, res, (h) =>
       deleteScenario(db, h, res.locals.actor, String(req.params.id)),
+    ),
+  );
+
+  app.post("/api/installments", (req, res) =>
+    write(req, res, (h) =>
+      createInstallmentPlan(db, h, res.locals.actor, req.body),
+    ),
+  );
+
+  app.post("/api/installments/payments/:id/pay", (req, res) =>
+    write(req, res, (h) =>
+      payInstallment(db, h, res.locals.actor, String(req.params.id), req.body),
+    ),
+  );
+
+  app.post("/api/installments/:id/archive", (req, res) =>
+    write(req, res, (h) =>
+      archiveInstallmentPlan(
+        db,
+        h,
+        res.locals.actor,
+        String(req.params.id),
+        req.body,
+      ),
     ),
   );
 
@@ -648,6 +703,10 @@ export async function createApp(
         [h, id],
       );
       if (!t) throw new InputError("Transaction missing");
+      if (t.source === "wealth-transfer")
+        throw new InputError(
+          "Linked brokerage transfers cannot be voided; record a reversing transfer instead",
+        );
       const rec = get(
         db,
         "SELECT 1 FROM reconciliations WHERE household_id=? AND account_id IN (SELECT account_id FROM entries WHERE transaction_id=?) AND date >= ? AND difference=0",
@@ -785,6 +844,11 @@ export async function createApp(
         batchId,
       ])!;
 
+      const otherAccounts = all<{ id: string; name: string }>(
+        db,
+        "SELECT id,name FROM accounts WHERE household_id=? AND id<>? AND archived=0",
+        [h, b.account_id],
+      );
       const isDuplicateCheckable = (err: string | null) =>
         !err || err === "Choose an expense category";
       const seen = new Set<string>();
@@ -822,6 +886,81 @@ export async function createApp(
                 )
             ) {
               duplicate = "probable";
+            }
+          }
+
+          // Detect pass-through charges (e.g. bank charge for a PayPal expense)
+          if (pr.kind === "expense" && !duplicate && otherAccounts.length > 0) {
+            const payeeLow = String(pr.payee || "").toLowerCase();
+            const matchedByName = otherAccounts.filter(
+              (a) =>
+                a.name.trim().length >= 3 &&
+                payeeLow.includes(a.name.trim().toLowerCase()),
+            );
+
+            const crossMatches = all<{
+              source_account: string;
+              payee: string;
+              date: string;
+            }>(
+              db,
+              `SELECT t.source_account, t.payee, t.date
+               FROM transactions t
+               WHERE t.household_id=?
+                 AND t.source_account<>?
+                 AND t.kind='expense'
+                 AND t.amount=?
+                 AND t.voided=0
+                 AND abs(julianday(t.date) - julianday(?)) <= 5
+                 AND NOT EXISTS(
+                   SELECT 1 FROM transactions tr
+                   JOIN entries e1 ON e1.transaction_id=tr.id AND e1.account_id=? AND e1.amount=-t.amount
+                   JOIN entries e2 ON e2.transaction_id=tr.id AND e2.account_id=t.source_account AND e2.amount=t.amount
+                   WHERE tr.household_id=? AND tr.kind='transfer' AND tr.voided=0
+                     AND abs(julianday(tr.date) - julianday(?)) <= 5
+                 )`,
+              [h, b.account_id, pr.amount, pr.date, b.account_id, h, pr.date],
+            );
+
+            const preferredCross =
+              crossMatches.find((m) =>
+                matchedByName.some((a) => a.id === m.source_account),
+              ) || (crossMatches.length === 1 ? crossMatches[0] : undefined);
+
+            if (preferredCross) {
+              const destAcct = otherAccounts.find(
+                (a) => a.id === preferredCross.source_account,
+              );
+              if (destAcct) {
+                pr.suggested_transfer = {
+                  destination_id: destAcct.id,
+                  destination_name: destAcct.name,
+                  reason: `Matches ${preferredCross.payee} (${preferredCross.date})`,
+                };
+              }
+            } else if (matchedByName.length === 1) {
+              pr.suggested_transfer = {
+                destination_id: matchedByName[0].id,
+                destination_name: matchedByName[0].name,
+                reason: `Matches account "${matchedByName[0].name}"`,
+              };
+            }
+          }
+
+          // Detect incoming transfer credits (e.g. PayPal funding deposit already transferred from bank)
+          if (pr.kind === "income" && !duplicate) {
+            const existingTransferIn = get(
+              db,
+              `SELECT t.id FROM transactions t
+               JOIN entries e ON e.transaction_id=t.id
+               WHERE t.household_id=? AND t.kind='transfer' AND t.voided=0
+                 AND e.account_id=? AND e.amount=?
+                 AND abs(julianday(t.date) - julianday(?)) <= 5`,
+              [h, b.account_id, pr.amount, pr.date],
+            );
+            if (existingTransferIn) {
+              duplicate = "probable";
+              pr.duplicate_hint = "Matches existing transfer into this account";
             }
           }
         }
@@ -881,7 +1020,10 @@ export async function createApp(
                 row_number: z.number().int(),
                 decision: z.enum(["accept", "skip", "not_duplicate"]),
                 category_id: z.string().uuid().optional(),
-                kind: z.enum(["expense", "income", "refund"]).optional(),
+                destination_id: z.string().uuid().optional(),
+                kind: z
+                  .enum(["expense", "income", "refund", "transfer"])
+                  .optional(),
               }),
             )
             .max(5000),
@@ -912,8 +1054,12 @@ export async function createApp(
         const d = b.decisions.find((x) => x.row_number === r.row_number);
         if (!d) throw new InputError("Missing decision");
         const parsed = JSON.parse(r.parsed) as Row;
+        const resolvedKind = d.kind || parsed.kind;
         const canAutoResolveCategory =
-          r.error === "Choose an expense category" && Boolean(d.category_id);
+          r.error === "Choose an expense category" &&
+          (Boolean(d.category_id) ||
+            (resolvedKind === "transfer" && Boolean(d.destination_id)) ||
+            resolvedKind === "income");
 
         if (
           d.decision !== "skip" &&
@@ -931,7 +1077,10 @@ export async function createApp(
 
         let t: { id: string } | null = null;
         if (d.decision !== "skip") {
-          const finalKind = d.kind || parsed.kind;
+          const finalKind = resolvedKind;
+          if (finalKind === "transfer" && !d.destination_id) {
+            throw new InputError("Choose a destination account for transfer");
+          }
           const finalSplits = ["expense", "refund"].includes(finalKind)
             ? d.category_id
               ? [{ category_id: d.category_id, amount: parsed.amount }]
@@ -942,6 +1091,9 @@ export async function createApp(
             kind: finalKind,
             splits: finalSplits,
             account_id: batch.account_id,
+            ...(finalKind === "transfer"
+              ? { destination_id: d.destination_id }
+              : {}),
           };
           t = post(
             db,

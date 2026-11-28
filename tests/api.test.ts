@@ -399,3 +399,311 @@ test("password auth mode requires login cookie and local mode auto-authenticates
     localDb.close();
   }
 });
+
+test("dual-statement PayPal + Bank import avoids double counting and installments API tracks remaining balance", async () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  const app = await createApp(db, { APP_ENV: "test", AUTH_MODE: "local" });
+  const headers = {
+    "Content-Type": "application/json",
+    Origin: "http://127.0.0.1:3101",
+  };
+  const postApi = async (path: string, body: unknown) => {
+    const r = await dispatch(
+      app,
+      "POST",
+      "/api" + path,
+      { ...headers, "Idempotency-Key": crypto.randomUUID() },
+      body,
+    );
+    return { status: r.status, body: r.json() };
+  };
+
+  try {
+    await postApi("/setup", {
+      name: "Home",
+      currency: "EUR",
+      timezone: "UTC",
+      starting_funds: 100000,
+    });
+    const bank = await postApi("/accounts", {
+      name: "Bank",
+      type: "checking",
+      opening_date: "2026-01-01",
+      opening_balance: 100000,
+    });
+    const paypal = await postApi("/accounts", {
+      name: "PayPal",
+      type: "checking",
+      opening_date: "2026-01-01",
+      opening_balance: 0,
+    });
+    const cat = await postApi("/categories", {
+      name: "Subscriptions",
+      rollover: true,
+    });
+
+    const ppProfile = await postApi("/profiles", {
+      name: "PayPal CSV",
+      config: {
+        date: "Date",
+        payee: "Name",
+        amount: "Amount",
+        external: "TxID",
+        source: "paypal",
+        category: cat.body.id,
+      },
+    });
+    const bankProfile = await postApi("/profiles", {
+      name: "Bank CSV",
+      config: {
+        date: "Date",
+        payee: "Description",
+        amount: "Amount",
+        external: "ID",
+        source: "bank-main",
+      },
+    });
+
+    // 1. Import PayPal expense (preserves real merchant name)
+    const ppPrev = await postApi("/imports/preview", {
+      account_id: paypal.body.id,
+      profile_id: ppProfile.body.id,
+      filename: "paypal.csv",
+      csv: "Date,Name,Amount,TxID\n2026-02-01,Spotify AB,-10.99,pp-1",
+    });
+    assert.equal(ppPrev.status, 200);
+    await postApi(`/imports/${ppPrev.body.id}/commit`, {
+      decisions: [{ row_number: 2, decision: "accept" }],
+    });
+
+    // 2. Import Bank charge for PayPal -> detects suggested_transfer to PayPal
+    const bankPrev = await postApi("/imports/preview", {
+      account_id: bank.body.id,
+      profile_id: bankProfile.body.id,
+      filename: "bank.csv",
+      csv: "Date,Description,Amount,ID\n2026-02-02,PAYPAL *SPOTIFY,-10.99,bk-1",
+    });
+    const bankDetail = (
+      await dispatch(app, "GET", `/api/imports/${bankPrev.body.id}`)
+    ).json();
+    assert.equal(
+      bankDetail.rows[0].parsed.suggested_transfer.destination_id,
+      paypal.body.id,
+    );
+
+    const bankCommit = await postApi(`/imports/${bankPrev.body.id}/commit`, {
+      decisions: [
+        {
+          row_number: 2,
+          decision: "accept",
+          kind: "transfer",
+          destination_id: paypal.body.id,
+        },
+      ],
+    });
+    assert.equal(bankCommit.status, 200);
+
+    // 3. Re-importing a PayPal funding credit row matching that transfer is flagged probable duplicate
+    const ppCreditPrev = await postApi("/imports/preview", {
+      account_id: paypal.body.id,
+      profile_id: ppProfile.body.id,
+      filename: "paypal-credit.csv",
+      csv: "Date,Name,Amount,TxID\n2026-02-02,Bank Deposit,10.99,pp-2",
+    });
+    const ppCreditDetail = (
+      await dispatch(app, "GET", `/api/imports/${ppCreditPrev.body.id}`)
+    ).json();
+    assert.equal(ppCreditDetail.rows[0].duplicate, "probable");
+
+    let state = (await dispatch(app, "GET", "/api/state")).json();
+    const ppBal = state.accounts.find(
+      (a: any) => a.id === paypal.body.id,
+    ).balance;
+    const bankBal = state.accounts.find(
+      (a: any) => a.id === bank.body.id,
+    ).balance;
+    assert.equal(ppBal, 0);
+    assert.equal(bankBal, 100000 - 1099);
+    assert.equal(
+      state.transactions.filter((t: any) => t.kind === "expense").length,
+      1,
+    );
+
+    // 4. Installments API: Pay-in-3
+    const plan = await postApi("/installments", {
+      name: "Monitor",
+      provider: "PayPal Pay-in-3",
+      total_amount: 30000,
+      installment_count: 3,
+      start_date: "2026-02-05",
+      account_id: bank.body.id,
+      category_id: cat.body.id,
+      pay_first_now: true,
+    });
+    assert.equal(plan.status, 200);
+    assert.equal(plan.body.remaining_amount, 20000);
+
+    const pay2 = await postApi(
+      `/installments/payments/${plan.body.next_payment.id}/pay`,
+      {},
+    );
+    assert.equal(pay2.status, 200);
+
+    state = (await dispatch(app, "GET", "/api/state")).json();
+    assert.equal(state.installments[0].remaining_amount, 10000);
+    assert.equal(state.installments[0].paid_count, 2);
+  } finally {
+    db.close();
+  }
+});
+
+test("linked bank-to-brokerage transfers preserve net worth and broker CSV import replays chronologically", async () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  const app = await createApp(db, { APP_ENV: "test", AUTH_MODE: "local" });
+  const headers = {
+    "Content-Type": "application/json",
+    Origin: "http://127.0.0.1:3101",
+  };
+  const postApi = async (path: string, body: unknown) => {
+    const r = await dispatch(
+      app,
+      "POST",
+      "/api" + path,
+      { ...headers, "Idempotency-Key": crypto.randomUUID() },
+      body,
+    );
+    return { status: r.status, body: r.json() };
+  };
+
+  try {
+    await postApi("/setup", {
+      name: "Home",
+      currency: "EUR",
+      timezone: "UTC",
+      starting_funds: 100000,
+    });
+    const bank = await postApi("/accounts", {
+      name: "Bank",
+      type: "checking",
+      opening_date: "2026-01-01",
+      opening_balance: 100000,
+    });
+    const invCat = await postApi("/categories", {
+      name: "Investing",
+      rollover: true,
+    });
+    const port = await postApi("/wealth/portfolios", {
+      name: "IBKR",
+      opening_date: "2026-01-01",
+      opening_cash: 0,
+    });
+
+    const beforeWealth = (
+      await dispatch(app, "GET", "/api/wealth?date=2026-03-01")
+    ).json();
+    assert.equal(beforeWealth.snapshot.knownNetWorth, 100000);
+
+    // Bank -> Portfolio transfer of €500.00 keeps Net Worth unchanged at €1,000.00
+    const tr = await postApi("/wealth/transfers", {
+      portfolio_id: port.body.id,
+      account_id: bank.body.id,
+      direction: "to_portfolio",
+      date: "2026-02-01",
+      amount: 50000,
+      category_id: invCat.body.id,
+      memo: "Monthly ETF funding",
+    });
+    assert.equal(tr.status, 200);
+
+    // Linked transfer transaction cannot be voided directly
+    const voidAttempt = await postApi(
+      `/transactions/${tr.body.transaction_id}/void`,
+      { reason: "Try void" },
+    );
+    assert.equal(voidAttempt.status, 400);
+
+    const midWealth = (
+      await dispatch(app, "GET", "/api/wealth?date=2026-03-01")
+    ).json();
+    assert.equal(midWealth.snapshot.knownNetWorth, 100000);
+    assert.equal(midWealth.snapshot.portfolios[0].cash, 50000);
+
+    // Overdrawing portfolio on withdrawal rolls back atomically (bank balance untouched)
+    const overdraw = await postApi("/wealth/transfers", {
+      portfolio_id: port.body.id,
+      account_id: bank.body.id,
+      direction: "from_portfolio",
+      date: "2026-02-02",
+      amount: 90000,
+    });
+    assert.equal(overdraw.status, 400);
+
+    // Broker CSV import in reverse-chronological order auto-creates security, sorts chronologically, records prices
+    const csv = [
+      "Date,Activity,Security,Units,Amount,Fees,Price",
+      "2026-02-10,buy,VWCE,2,210.00,2.00,110.00",
+      "2026-02-05,buy,VWCE,2,200.00,2.00,100.00",
+    ].join("\n");
+    const prev = await postApi("/wealth/import/preview", {
+      portfolio_id: port.body.id,
+      csv,
+      config: {
+        date: "Date",
+        kind: "Activity",
+        amount: "Amount",
+        security: "Security",
+        units: "Units",
+        fees: "Fees",
+        price: "Price",
+      },
+    });
+    assert.equal(prev.status, 200);
+    assert.equal(prev.body.rows[0].instrument_status, "new");
+
+    const commit = await postApi("/wealth/import/commit", {
+      portfolio_id: port.body.id,
+      record_prices: true,
+      rows: prev.body.rows.map((r: any) => ({
+        row_number: r.row_number,
+        ...r.parsed,
+      })),
+    });
+    assert.equal(commit.status, 200);
+    assert.equal(commit.body.created_instruments, 1);
+    assert.equal(commit.body.recorded_prices, 2);
+
+    // Re-preview flags probable duplicates
+    const prev2 = await postApi("/wealth/import/preview", {
+      portfolio_id: port.body.id,
+      csv,
+      config: {
+        date: "Date",
+        kind: "Activity",
+        amount: "Amount",
+        security: "Security",
+        units: "Units",
+        fees: "Fees",
+        price: "Price",
+      },
+    });
+    assert.equal(prev2.body.rows[0].probable_duplicate, true);
+
+    // Check exact cost basis & unrealized gain:
+    // Cash: 50000 - (20000 + 200 + 21000 + 200) = 8600
+    // Cost basis: 41400 for 4 units (avg 10350)
+    // Latest price on 2026-02-10: 11000 * 4 = 44000 -> unrealized gain +2600
+    const afterWealth = (
+      await dispatch(app, "GET", "/api/wealth?date=2026-02-15")
+    ).json();
+    const pSnap = afterWealth.snapshot.portfolios[0];
+    assert.equal(pSnap.cash, 8600);
+    assert.equal(pSnap.cost_basis, 41400);
+    assert.equal(pSnap.unrealized_gain, 2600);
+    assert.equal(pSnap.holdings[0].avg_cost, 10350);
+    assert.equal(afterWealth.snapshot.knownNetWorth, 50000 + 8600 + 44000);
+  } finally {
+    db.close();
+  }
+});
