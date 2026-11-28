@@ -148,9 +148,37 @@ function loadLedgerState(db: DatabaseSync, h: string) {
 
   const installments = listInstallments(db, h);
 
+  const usedCategoryIds = new Set<string>([
+    ...allSplits.map((s) => String(s.category_id)),
+    ...allocations.map((a) => String(a.category_id)),
+    ...all<{ category_id: string }>(
+      db,
+      "SELECT DISTINCT category_id FROM installment_plans WHERE household_id=?",
+      [h],
+    ).map((r) => r.category_id),
+  ]);
+
+  const usedAccountIds = new Set<string>([
+    ...rawTx.map((t) => String(t.source_account)),
+    ...allEntries.map((e) => String(e.account_id)),
+    ...batches.map((b) => String(b.account_id)),
+    ...reconciliations.map((r) => String(r.account_id)),
+    ...all<{ account_id: string }>(
+      db,
+      "SELECT DISTINCT account_id FROM installment_plans WHERE household_id=? UNION SELECT DISTINCT account_id FROM wealth_transfers WHERE household_id=? UNION SELECT DISTINCT account_id FROM savings_goals WHERE household_id=? AND account_id IS NOT NULL",
+      [h, h, h],
+    ).map((r) => r.account_id),
+  ]);
+
   return {
-    accounts,
-    categories,
+    accounts: accounts.map((a: Row) => ({
+      ...a,
+      can_delete: !usedAccountIds.has(String(a.id)),
+    })),
+    categories: categories.map((c: Row) => ({
+      ...c,
+      can_delete: !usedCategoryIds.has(String(c.id)),
+    })),
     targets,
     allocations,
     transactions,
@@ -682,6 +710,72 @@ export async function createApp(
       }),
     );
   }
+
+  app.post("/api/categories/:id/delete", (req, res) =>
+    write(req, res, (h) => {
+      const id = z.string().uuid().parse(req.params.id);
+      const before = get<Row>(
+        db,
+        "SELECT * FROM categories WHERE household_id=? AND id=?",
+        [h, id],
+      );
+      if (!before) throw new InputError("Record missing");
+      const inUse = get<{ c: number }>(
+        db,
+        `SELECT (
+          EXISTS(SELECT 1 FROM splits WHERE household_id=? AND category_id=?) OR
+          EXISTS(SELECT 1 FROM allocations WHERE household_id=? AND category_id=?) OR
+          EXISTS(SELECT 1 FROM installment_plans WHERE household_id=? AND category_id=?)
+        ) AS c`,
+        [h, id, h, id, h, id],
+      );
+      if (inUse?.c) {
+        throw new InputError("This envelope has history — archive it instead");
+      }
+      run(db, "DELETE FROM targets WHERE household_id=? AND category_id=?", [
+        h,
+        id,
+      ]);
+      run(db, "DELETE FROM categories WHERE household_id=? AND id=?", [h, id]);
+      audit(db, h, res.locals.actor, "delete", "category:" + id, {
+        name: before.name,
+      });
+      return { ok: true };
+    }),
+  );
+
+  app.post("/api/accounts/:id/delete", (req, res) =>
+    write(req, res, (h) => {
+      const id = z.string().uuid().parse(req.params.id);
+      const before = get<Row>(
+        db,
+        "SELECT * FROM accounts WHERE household_id=? AND id=?",
+        [h, id],
+      );
+      if (!before) throw new InputError("Record missing");
+      const inUse = get<{ c: number }>(
+        db,
+        `SELECT (
+          EXISTS(SELECT 1 FROM transactions WHERE household_id=? AND source_account=?) OR
+          EXISTS(SELECT 1 FROM entries WHERE household_id=? AND account_id=?) OR
+          EXISTS(SELECT 1 FROM batches WHERE household_id=? AND account_id=?) OR
+          EXISTS(SELECT 1 FROM reconciliations WHERE household_id=? AND account_id=?) OR
+          EXISTS(SELECT 1 FROM installment_plans WHERE household_id=? AND account_id=?) OR
+          EXISTS(SELECT 1 FROM wealth_transfers WHERE household_id=? AND account_id=?) OR
+          EXISTS(SELECT 1 FROM savings_goals WHERE household_id=? AND account_id=?)
+        ) AS c`,
+        [h, id, h, id, h, id, h, id, h, id, h, id, h, id],
+      );
+      if (inUse?.c) {
+        throw new InputError("This account has history — archive it instead");
+      }
+      run(db, "DELETE FROM accounts WHERE household_id=? AND id=?", [h, id]);
+      audit(db, h, res.locals.actor, "delete", "account:" + id, {
+        name: before.name,
+      });
+      return { ok: true };
+    }),
+  );
 
   app.post("/api/targets", (req, res) =>
     write(req, res, (h) => {

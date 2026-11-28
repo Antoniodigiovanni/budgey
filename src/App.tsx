@@ -151,6 +151,12 @@ export default function App({
     [catCadence, setCatCadence] = useState<"monthly" | "yearly">("monthly"),
     [catTargetInput, setCatTargetInput] = useState(""),
     [allocAmount, setAllocAmount] = useState(""),
+    [menu, setMenu] = useState<{
+      entity: "categories" | "accounts";
+      row: Row;
+      top: number;
+      left: number;
+    } | null>(null),
     [theme, setTheme] = useState<Theme>(() => getEffectiveTheme());
 
   // Activity filters
@@ -273,6 +279,22 @@ export default function App({
   );
 
   useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenu(null);
+    };
+    document.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", close);
+      window.removeEventListener("scroll", close, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
+
+  useEffect(() => {
     if (initialData) return;
     refresh().catch((e) => setError(e.message));
     const on = () => setOnline(navigator.onLine);
@@ -329,7 +351,30 @@ export default function App({
       setAllocAmount("");
     }
     setModal(name);
+    setMenu(null);
     setError("");
+  };
+
+  const openMenu = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    entity: "categories" | "accounts",
+    row: Row,
+  ) => {
+    e.stopPropagation();
+    if (menu?.entity === entity && menu?.row.id === row.id) {
+      setMenu(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const left = Math.max(
+      12,
+      Math.min(rect.right - 180, window.innerWidth - 192),
+    );
+    const top =
+      rect.bottom + 220 > window.innerHeight
+        ? Math.max(12, rect.top - 210)
+        : rect.bottom + 6;
+    setMenu({ entity, row, top, left });
   };
 
   const currentDate = data?.today || today;
@@ -357,10 +402,14 @@ export default function App({
     </label>
   );
 
-  const categorySelect = (name = "category_id", label = "Envelope") => (
+  const categorySelect = (
+    name = "category_id",
+    label = "Envelope",
+    def = "",
+  ) => (
     <label>
       {label}
-      <select name={name} required>
+      <select name={name} defaultValue={def} required>
         {opts(data?.categories || [])}
       </select>
     </label>
@@ -557,9 +606,12 @@ export default function App({
   const activeTx = tx.filter((t) => !t.voided);
 
   const activeAccounts = (data.accounts as Row[]).filter((a) => !a.archived);
+  const archivedAccounts = (data.accounts as Row[]).filter((a) => a.archived);
   const activeCategories = (data.categories as Row[]).filter(
     (c) => !c.archived,
   );
+  const activeBudgetCategories = b.categories.filter((c) => !c.archived);
+  const archivedBudgetCategories = b.categories.filter((c) => c.archived);
   const bankAndCashTotal = activeAccounts
     .filter((a) => ["checking", "savings", "cash"].includes(a.type))
     .reduce((s, a) => s + Number(a.balance || 0), 0);
@@ -917,7 +969,7 @@ export default function App({
                         Copy last month
                       </button>
                     )}
-                    {b.categories.length >= 2 && (
+                    {activeCategories.length >= 2 && (
                       <button
                         className="btn-ghost btn-sm"
                         onClick={() => open("move")}
@@ -934,7 +986,7 @@ export default function App({
                   </div>
                 </div>
 
-                {!b.categories.length ? (
+                {!activeBudgetCategories.length ? (
                   <div className="empty">
                     <h3>No envelopes yet</h3>
                     <p>Create your first category to start assigning funds.</p>
@@ -960,7 +1012,7 @@ export default function App({
                         </tr>
                       </thead>
                       <tbody>
-                        {b.categories.map((c) => (
+                        {activeBudgetCategories.map((c) => (
                           <tr key={c.id}>
                             <td>
                               <span className="cell-main">{c.name}</span>
@@ -1009,14 +1061,15 @@ export default function App({
                             </td>
                             <td className="num">
                               <button
-                                aria-label={"Edit " + c.name}
-                                className="btn-text btn-sm"
-                                onClick={() =>
-                                  open("settings", {
-                                    ...c,
-                                    entity: "categories",
-                                  })
+                                type="button"
+                                aria-label={"Actions for " + c.name}
+                                aria-haspopup="menu"
+                                aria-expanded={
+                                  menu?.entity === "categories" &&
+                                  menu?.row.id === c.id
                                 }
+                                className="btn-text btn-sm"
+                                onClick={(e) => openMenu(e, "categories", c)}
                               >
                                 •••
                               </button>
@@ -1026,6 +1079,51 @@ export default function App({
                       </tbody>
                     </table>
                   </div>
+                )}
+
+                {archivedBudgetCategories.length > 0 && (
+                  <details className="archived-foot">
+                    <summary>
+                      Archived envelopes ({archivedBudgetCategories.length})
+                    </summary>
+                    {archivedBudgetCategories.map((c) => (
+                      <div className="list-row" key={c.id}>
+                        <div>
+                          <span className="cell-main">{c.name}</span>
+                          <span className="cell-sub">
+                            {c.rollover ? "Rollover" : "Resets"}
+                          </span>
+                        </div>
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn-ghost btn-sm"
+                            disabled={busy || !online}
+                            onClick={() =>
+                              save("/categories/" + c.id + "/settings", {
+                                name: c.name,
+                                archived: false,
+                              })
+                            }
+                          >
+                            Restore
+                          </button>
+                          {c.can_delete && (
+                            <button
+                              type="button"
+                              className="btn-text btn-sm bad-text"
+                              disabled={busy || !online}
+                              onClick={() =>
+                                save("/categories/" + c.id + "/delete", {})
+                              }
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </details>
                 )}
               </section>
 
@@ -1231,22 +1329,23 @@ export default function App({
                 </article>
               </section>
 
-              {data.accounts.length ? (
+              {activeAccounts.length ? (
                 <div className="card-grid">
-                  {data.accounts.map((a: Row) => (
+                  {activeAccounts.map((a: Row) => (
                     <article className="acc-card" key={a.id}>
                       <div className="acc-card-top">
-                        <span className="pill">
-                          {a.archived ? "Archived · " : ""}
-                          {a.type}
-                        </span>
+                        <span className="pill">{a.type}</span>
                         <button
-                          className="btn-text btn-sm"
-                          onClick={() =>
-                            open("settings", { ...a, entity: "accounts" })
+                          type="button"
+                          aria-label={"Actions for " + a.name}
+                          aria-haspopup="menu"
+                          aria-expanded={
+                            menu?.entity === "accounts" && menu?.row.id === a.id
                           }
+                          className="btn-text btn-sm"
+                          onClick={(e) => openMenu(e, "accounts", a)}
                         >
-                          Edit
+                          •••
                         </button>
                       </div>
                       <h3>{a.name}</h3>
@@ -1256,7 +1355,7 @@ export default function App({
                         {fmt(a.balance)}
                       </div>
                       <div className="acc-foot">
-                        {a.type === "cash" && !a.archived && (
+                        {a.type === "cash" && (
                           <button
                             className="btn-ghost btn-sm"
                             onClick={() => open("count-cash", a)}
@@ -1284,6 +1383,51 @@ export default function App({
                     </button>
                   </div>
                 </div>
+              )}
+
+              {archivedAccounts.length > 0 && (
+                <details className="collapse-box">
+                  <summary>
+                    Archived accounts ({archivedAccounts.length})
+                  </summary>
+                  {archivedAccounts.map((a) => (
+                    <div className="list-row" key={a.id}>
+                      <div>
+                        <span className="cell-main">{a.name}</span>
+                        <span className="cell-sub">
+                          {a.type} · {fmt(a.balance)}
+                        </span>
+                      </div>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          disabled={busy || !online}
+                          onClick={() =>
+                            save("/accounts/" + a.id + "/settings", {
+                              name: a.name,
+                              archived: false,
+                            })
+                          }
+                        >
+                          Restore
+                        </button>
+                        {a.can_delete && (
+                          <button
+                            type="button"
+                            className="btn-text btn-sm bad-text"
+                            disabled={busy || !online}
+                            onClick={() =>
+                              save("/accounts/" + a.id + "/delete", {})
+                            }
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </details>
               )}
 
               <section className="card">
@@ -1583,7 +1727,10 @@ export default function App({
                     "count-cash": "Count cash",
                     installment: "New installment plan",
                     void: "Void transaction",
-                    settings: "Edit settings",
+                    settings:
+                      selected?.entity === "categories"
+                        ? "Edit envelope"
+                        : "Edit account",
                   }[modal]
                 }
               </h2>
@@ -1609,7 +1756,7 @@ export default function App({
                     "/" + selected!.entity + "/" + selected!.id + "/settings",
                     {
                       name: f.get("name"),
-                      archived: f.get("archived") === "on",
+                      archived: Boolean(selected!.archived),
                       ...(selected!.entity === "categories"
                         ? {
                             rollover: f.get("rollover") === "on",
@@ -1649,14 +1796,6 @@ export default function App({
                     </label>
                   </>
                 )}
-                <label className="checkbox">
-                  <input
-                    type="checkbox"
-                    name="archived"
-                    defaultChecked={selected!.archived}
-                  />
-                  Archive (preserves history)
-                </label>
                 <button disabled={busy || !online}>Save</button>
               </form>
             )}
@@ -1912,7 +2051,11 @@ export default function App({
                 )}
               >
                 <div className="form-grid">
-                  {categorySelect("from_category_id", "From")}
+                  {categorySelect(
+                    "from_category_id",
+                    "From",
+                    selected?.id || "",
+                  )}
                   {categorySelect("to_category_id", "To")}
                   {field("Month", "month", "month", month)}
                   {field("Amount", "amount", "number")}
@@ -2282,6 +2425,96 @@ export default function App({
               </form>
             )}
           </section>
+        </div>
+      )}
+
+      {menu && (
+        <div
+          className="menu-popover"
+          role="menu"
+          style={{ top: menu.top, left: menu.left }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              const targetRow = menu.row;
+              const targetEntity = menu.entity;
+              setMenu(null);
+              open("settings", { ...targetRow, entity: targetEntity });
+            }}
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              const id = menu.row.id;
+              const targetEntity = menu.entity;
+              setMenu(null);
+              setFilterAccount(targetEntity === "accounts" ? id : "");
+              setFilterCategory(targetEntity === "categories" ? id : "");
+              setFilterKind("");
+              setFilterQuery("");
+              setActivitySub("list");
+              setTab("Activity");
+            }}
+          >
+            View activity
+          </button>
+          {menu.entity === "categories" && activeCategories.length >= 2 && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                const targetRow = menu.row;
+                setMenu(null);
+                open("move", targetRow);
+              }}
+            >
+              Move funds
+            </button>
+          )}
+          <div className="menu-divider" />
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            disabled={busy || !online}
+            onClick={() => {
+              const targetRow = menu.row;
+              const targetEntity = menu.entity;
+              setMenu(null);
+              save(`/${targetEntity}/${targetRow.id}/settings`, {
+                name: targetRow.name,
+                archived: true,
+              });
+            }}
+          >
+            Archive
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item danger"
+            disabled={busy || !online || !menu.row.can_delete}
+            title={
+              menu.row.can_delete ? undefined : "Has history — archive instead"
+            }
+            onClick={() => {
+              const targetRow = menu.row;
+              const targetEntity = menu.entity;
+              setMenu(null);
+              save(`/${targetEntity}/${targetRow.id}/delete`, {});
+            }}
+          >
+            Delete
+          </button>
         </div>
       )}
     </div>

@@ -873,6 +873,71 @@ details.collapse-box[open] summary {
   color: var(--muted);
 }
 
+/* Row action popover & archived section */
+.menu-popover {
+  position: fixed;
+  z-index: 30;
+  min-width: 176px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow-modal);
+  padding: 4px;
+  display: grid;
+  gap: 2px;
+}
+.menu-item {
+  width: 100%;
+  justify-content: flex-start;
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 450;
+  text-align: left;
+}
+.menu-item:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+.menu-item:disabled {
+  color: var(--subtle);
+  opacity: 0.55;
+}
+.menu-item.danger {
+  color: var(--bad);
+}
+.menu-item.danger:hover:not(:disabled) {
+  background: var(--bad-bg);
+}
+.menu-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 6px;
+}
+.archived-foot {
+  border-top: 1px solid var(--border);
+  padding: 10px 20px;
+  background: var(--surface-subtle);
+  font-size: 12px;
+}
+.archived-foot summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 500;
+  list-style: none;
+}
+.archived-foot summary::-webkit-details-marker {
+  display: none;
+}
+.archived-foot[open] summary {
+  margin-bottom: 8px;
+}
+.archived-foot .list-row {
+  padding: 8px 0;
+}
+
 :focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 2px;

@@ -888,3 +888,106 @@ test("categories support one-step yearly setup with target/initial allocation an
     db.close();
   }
 });
+
+test("delete removes unused envelopes and accounts safely while blocking records with history", async () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  const app = await createApp(db, { APP_ENV: "test", AUTH_MODE: "local" });
+  const headers = {
+    "Content-Type": "application/json",
+    Origin: "http://127.0.0.1:3101",
+  };
+  const postApi = async (path: string, body: unknown) => {
+    const r = await dispatch(
+      app,
+      "POST",
+      "/api" + path,
+      { ...headers, "Idempotency-Key": crypto.randomUUID() },
+      body,
+    );
+    return { status: r.status, body: r.json() };
+  };
+
+  try {
+    await postApi("/setup", {
+      name: "Home",
+      currency: "EUR",
+      timezone: "UTC",
+      starting_funds: 0,
+    });
+
+    const unusedAcc = await postApi("/accounts", {
+      name: "Typo Bank",
+      type: "checking",
+      opening_date: "2026-01-01",
+      opening_balance: 0,
+    });
+    const usedAcc = await postApi("/accounts", {
+      name: "Main Bank",
+      type: "checking",
+      opening_date: "2026-01-01",
+      opening_balance: 50000,
+    });
+    const unusedCat = await postApi("/categories", {
+      name: "Typo Envelope",
+      rollover: true,
+      annual_target: 12000,
+      target_year: 2026,
+    });
+    const usedCat = await postApi("/categories", {
+      name: "Groceries",
+      rollover: false,
+    });
+
+    await postApi("/transactions", {
+      kind: "expense",
+      date: "2026-01-05",
+      payee: "Market",
+      amount: 2500,
+      account_id: usedAcc.body.id,
+      splits: [{ category_id: usedCat.body.id, amount: 2500 }],
+    });
+
+    let state = (await dispatch(app, "GET", "/api/state")).json();
+    assert.equal(
+      state.accounts.find((a: any) => a.id === unusedAcc.body.id)?.can_delete,
+      true,
+    );
+    assert.equal(
+      state.accounts.find((a: any) => a.id === usedAcc.body.id)?.can_delete,
+      false,
+    );
+    assert.equal(
+      state.categories.find((c: any) => c.id === unusedCat.body.id)?.can_delete,
+      true,
+    );
+    assert.equal(
+      state.categories.find((c: any) => c.id === usedCat.body.id)?.can_delete,
+      false,
+    );
+
+    // Unused category & account can be deleted
+    const delCat = await postApi(`/categories/${unusedCat.body.id}/delete`, {});
+    assert.equal(delCat.status, 200);
+    const delAcc = await postApi(`/accounts/${unusedAcc.body.id}/delete`, {});
+    assert.equal(delAcc.status, 200);
+
+    // Used category & account refuse deletion
+    const blockedCat = await postApi(
+      `/categories/${usedCat.body.id}/delete`,
+      {},
+    );
+    assert.equal(blockedCat.status, 400);
+    assert.match(blockedCat.body.error, /archive it instead/i);
+
+    const blockedAcc = await postApi(`/accounts/${usedAcc.body.id}/delete`, {});
+    assert.equal(blockedAcc.status, 400);
+    assert.match(blockedAcc.body.error, /archive it instead/i);
+
+    state = (await dispatch(app, "GET", "/api/state")).json();
+    assert.equal(state.accounts.length, 1);
+    assert.equal(state.categories.length, 1);
+  } finally {
+    db.close();
+  }
+});
