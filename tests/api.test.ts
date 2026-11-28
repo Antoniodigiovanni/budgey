@@ -933,11 +933,28 @@ test("delete removes unused envelopes and accounts safely while blocking records
       rollover: true,
       annual_target: 12000,
       target_year: 2026,
+      initial_allocation: 1000,
+      initial_month: "2026-01-01",
     });
     const usedCat = await postApi("/categories", {
       name: "Groceries",
       rollover: false,
+      annual_target: 60000,
+      target_year: 2026,
     });
+
+    // Clearing target sets annual_target=0 and deletes target row
+    const clearTarget = await postApi(
+      `/categories/${usedCat.body.id}/settings`,
+      {
+        name: "Groceries",
+        archived: false,
+        rollover: false,
+        annual_target: 0,
+        target_year: 2026,
+      },
+    );
+    assert.equal(clearTarget.status, 200);
 
     await postApi("/transactions", {
       kind: "expense",
@@ -949,6 +966,11 @@ test("delete removes unused envelopes and accounts safely while blocking records
     });
 
     let state = (await dispatch(app, "GET", "/api/state")).json();
+    assert.equal(
+      state.targets.filter((t: any) => t.category_id === usedCat.body.id)
+        .length,
+      0,
+    );
     assert.equal(
       state.accounts.find((a: any) => a.id === unusedAcc.body.id)?.can_delete,
       true,
@@ -966,7 +988,7 @@ test("delete removes unused envelopes and accounts safely while blocking records
       false,
     );
 
-    // Unused category & account can be deleted
+    // Category with allocations & target (but no transactions) can be deleted cleanly
     const delCat = await postApi(`/categories/${unusedCat.body.id}/delete`, {});
     assert.equal(delCat.status, 200);
     const delAcc = await postApi(`/accounts/${unusedAcc.body.id}/delete`, {});
@@ -987,6 +1009,7 @@ test("delete removes unused envelopes and accounts safely while blocking records
     state = (await dispatch(app, "GET", "/api/state")).json();
     assert.equal(state.accounts.length, 1);
     assert.equal(state.categories.length, 1);
+    assert.equal(state.allocations.length, 0);
   } finally {
     db.close();
   }

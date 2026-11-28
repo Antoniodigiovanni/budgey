@@ -150,7 +150,6 @@ function loadLedgerState(db: DatabaseSync, h: string) {
 
   const usedCategoryIds = new Set<string>([
     ...allSplits.map((s) => String(s.category_id)),
-    ...allocations.map((a) => String(a.category_id)),
     ...all<{ category_id: string }>(
       db,
       "SELECT DISTINCT category_id FROM installment_plans WHERE household_id=?",
@@ -216,7 +215,7 @@ export async function createApp(
     try {
       const r = get<{ name: string }>(
         db,
-        "SELECT name FROM schema_migrations WHERE name='006_category_rollover_edit.sql'",
+        "SELECT name FROM schema_migrations WHERE name='007_allow_delete_unused_category_allocations.sql'",
       );
       if (!r) throw Error("Migration pending");
       res.json({ status: "ready" });
@@ -689,11 +688,19 @@ export async function createApp(
             [b.name, b.archived ? 1 : 0, nextRollover, h, id],
           );
           if (b.annual_target !== undefined && b.target_year !== undefined) {
-            run(
-              db,
-              "INSERT INTO targets(household_id,category_id,year,amount) VALUES(?,?,?,?) ON CONFLICT(household_id,category_id,year) DO UPDATE SET amount=excluded.amount",
-              [h, id, b.target_year, b.annual_target],
-            );
+            if (b.annual_target === 0) {
+              run(
+                db,
+                "DELETE FROM targets WHERE household_id=? AND category_id=? AND year=?",
+                [h, id, b.target_year],
+              );
+            } else {
+              run(
+                db,
+                "INSERT INTO targets(household_id,category_id,year,amount) VALUES(?,?,?,?) ON CONFLICT(household_id,category_id,year) DO UPDATE SET amount=excluded.amount",
+                [h, id, b.target_year, b.annual_target],
+              );
+            }
           }
         } else {
           run(
@@ -724,14 +731,20 @@ export async function createApp(
         db,
         `SELECT (
           EXISTS(SELECT 1 FROM splits WHERE household_id=? AND category_id=?) OR
-          EXISTS(SELECT 1 FROM allocations WHERE household_id=? AND category_id=?) OR
           EXISTS(SELECT 1 FROM installment_plans WHERE household_id=? AND category_id=?)
         ) AS c`,
-        [h, id, h, id, h, id],
+        [h, id, h, id],
       );
       if (inUse?.c) {
-        throw new InputError("This envelope has history — archive it instead");
+        throw new InputError(
+          "This envelope has transactions — archive it instead",
+        );
       }
+      run(
+        db,
+        "DELETE FROM allocations WHERE household_id=? AND category_id=?",
+        [h, id],
+      );
       run(db, "DELETE FROM targets WHERE household_id=? AND category_id=?", [
         h,
         id,

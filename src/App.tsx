@@ -350,6 +350,19 @@ export default function App({
     if (name === "allocation") {
       setAllocAmount("");
     }
+    if (name === "settings" && row?.entity === "categories") {
+      const isYearly = Boolean(row.rollover);
+      setCatCadence(isYearly ? "yearly" : "monthly");
+      const existingTarget = Number(row.target || 0);
+      setCatTargetInput(
+        existingTarget > 0
+          ? (
+              (isYearly ? existingTarget : Math.round(existingTarget / 12)) /
+              100
+            ).toFixed(2)
+          : "",
+      );
+    }
     setModal(name);
     setMenu(null);
     setError("");
@@ -1749,56 +1762,117 @@ export default function App({
               </div>
             )}
 
-            {modal === "settings" && (
-              <form
-                onSubmit={submit((f) =>
-                  save(
-                    "/" + selected!.entity + "/" + selected!.id + "/settings",
-                    {
+            {modal === "settings" &&
+              (selected!.entity === "categories" ? (
+                (() => {
+                  const raw = catTargetInput.trim();
+                  const parsed =
+                    raw && /^\d+(\.\d{1,2})?$/.test(raw) ? toMinor(raw) : 0;
+                  const annualVal =
+                    parsed > 0
+                      ? catCadence === "yearly"
+                        ? parsed
+                        : parsed * 12
+                      : 0;
+                  return (
+                    <form
+                      onSubmit={submit((f) => {
+                        const targetInput = catTargetInput.trim();
+                        const minorVal = targetInput ? toMinor(targetInput) : 0;
+                        const annualTarget =
+                          minorVal > 0
+                            ? catCadence === "yearly"
+                              ? minorVal
+                              : minorVal * 12
+                            : 0;
+                        save("/categories/" + selected!.id + "/settings", {
+                          name: f.get("name"),
+                          archived: Boolean(selected!.archived),
+                          rollover: catCadence === "yearly",
+                          annual_target: annualTarget,
+                          target_year: year,
+                        });
+                      })}
+                    >
+                      <div className="seg">
+                        <button
+                          type="button"
+                          className={catCadence === "monthly" ? "active" : ""}
+                          onClick={() => setCatCadence("monthly")}
+                        >
+                          Monthly
+                        </button>
+                        <button
+                          type="button"
+                          className={catCadence === "yearly" ? "active" : ""}
+                          onClick={() => setCatCadence("yearly")}
+                        >
+                          Yearly / Sinking fund
+                        </button>
+                      </div>
+                      {field("Name", "name", "text", selected!.name)}
+                      <label>
+                        <span
+                          className="row-actions"
+                          style={{ justifyContent: "space-between" }}
+                        >
+                          <span>
+                            {catCadence === "yearly"
+                              ? `Yearly target (${year}) (optional)`
+                              : "Monthly target (optional)"}
+                          </span>
+                          {catTargetInput.trim() !== "" && (
+                            <button
+                              type="button"
+                              className="btn-text btn-sm"
+                              style={{ padding: "0 4px" }}
+                              onClick={() => setCatTargetInput("")}
+                            >
+                              Clear target
+                            </button>
+                          )}
+                        </span>
+                        <input
+                          name="target"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="None (no target)"
+                          value={catTargetInput}
+                          onChange={(e) => setCatTargetInput(e.target.value)}
+                        />
+                      </label>
+                      {parsed > 0 ? (
+                        <p className="hint">
+                          {catCadence === "yearly"
+                            ? `1/12th monthly share: ${fmt(Math.round(parsed / 12))}/mo (${fmt(annualVal)}/yr, rolls over each month).`
+                            : `Annual total: ${fmt(annualVal)}/yr (${fmt(parsed)}/mo, resets each month).`}
+                        </p>
+                      ) : (
+                        <p className="hint">
+                          No target set —{" "}
+                          {catCadence === "yearly"
+                            ? "balance carries forward each month."
+                            : "unspent funds return to Unassigned each month."}
+                        </p>
+                      )}
+                      <button disabled={busy || !online}>Save</button>
+                    </form>
+                  );
+                })()
+              ) : (
+                <form
+                  onSubmit={submit((f) =>
+                    save("/accounts/" + selected!.id + "/settings", {
                       name: f.get("name"),
                       archived: Boolean(selected!.archived),
-                      ...(selected!.entity === "categories"
-                        ? {
-                            rollover: f.get("rollover") === "on",
-                            annual_target: toMinor(
-                              f.get("annual_target") || "0",
-                            ),
-                            target_year: year,
-                          }
-                        : {}),
-                    },
-                  ),
-                )}
-              >
-                {field("Name", "name", "text", selected!.name)}
-                {selected!.entity === "categories" && (
-                  <>
-                    {field(
-                      `Annual target (${year})`,
-                      "annual_target",
-                      "number",
-                      ((selected!.target || 0) / 100).toFixed(2),
-                      false,
-                    )}
-                    {selected!.target > 0 && (
-                      <p className="hint">
-                        1/12th monthly share:{" "}
-                        {fmt(Math.round(selected!.target / 12))}/mo
-                      </p>
-                    )}
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        name="rollover"
-                        defaultChecked={Boolean(selected!.rollover)}
-                      />
-                      Rollover balance each month (yearly bills & sinking funds)
-                    </label>
-                  </>
-                )}
-                <button disabled={busy || !online}>Save</button>
-              </form>
-            )}
+                    }),
+                  )}
+                >
+                  {field("Name", "name", "text", selected!.name)}
+                  <button disabled={busy || !online}>Save</button>
+                </form>
+              ))}
 
             {modal === "account" && (
               <form
@@ -2504,7 +2578,11 @@ export default function App({
             className="menu-item danger"
             disabled={busy || !online || !menu.row.can_delete}
             title={
-              menu.row.can_delete ? undefined : "Has history — archive instead"
+              menu.row.can_delete
+                ? undefined
+                : menu.entity === "categories"
+                  ? "Has transactions — archive instead"
+                  : "Has history — archive instead"
             }
             onClick={() => {
               const targetRow = menu.row;
