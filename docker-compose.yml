@@ -5,7 +5,7 @@ services:
     container_name: budgey
     restart: unless-stopped
     ports:
-      - "${PORT:-3100}:3100"
+      - "127.0.0.1:${PORT:-3100}:3100"
     environment:
       APP_ENV: production
       HOST: 0.0.0.0
@@ -14,13 +14,13 @@ services:
       # Authentication mode:
       #   local    - zero-config single-user local/VPN deployment (default)
       #   password - built-in passphrase login screen (set APP_PASSWORD)
-      #   header   - reverse proxy auth (set TRUSTED_IDENTITY_HEADER, ALLOWED_EMAIL, PUBLIC_ORIGIN)
+      #   header   - reverse proxy / Cloudflare Access (set TRUSTED_IDENTITY_HEADER, ALLOWED_EMAIL, PUBLIC_ORIGIN)
       AUTH_MODE: ${AUTH_MODE:-local}
-      # APP_PASSWORD: ${APP_PASSWORD:-}
-      # SESSION_SECRET: ${SESSION_SECRET:-}
-      # ALLOWED_EMAIL: ${ALLOWED_EMAIL:-owner@budgey.local}
-      # PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
-      # TRUSTED_IDENTITY_HEADER: ${TRUSTED_IDENTITY_HEADER:-}
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      ALLOWED_EMAIL: ${ALLOWED_EMAIL:-}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      TRUSTED_IDENTITY_HEADER: ${TRUSTED_IDENTITY_HEADER:-}
     volumes:
       - budgey_data:/data
 
