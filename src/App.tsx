@@ -2,6 +2,7 @@ import Wealth from "./WealthView";
 import Imports from "./ImportsView";
 import Projections from "./ProjectionsView";
 import Accounting from "./AccountingView";
+import HomeView, { shiftMonth } from "./HomeView";
 import React, { useEffect, useState, useRef, useMemo } from "react";
 import { calculate } from "./budget";
 import {
@@ -75,6 +76,13 @@ function NavIcon({ name }: { name: string }) {
     strokeLinejoin: "round" as const,
     "aria-hidden": true,
   };
+  if (name === "Home")
+    return (
+      <svg {...props}>
+        <path d="M3 10.5L12 3l9 7.5" />
+        <path d="M5 9.5V20h14V9.5" />
+      </svg>
+    );
   if (name === "Budget")
     return (
       <svg {...props}>
@@ -110,10 +118,30 @@ function NavIcon({ name }: { name: string }) {
   );
 }
 
+type TabName =
+  "Home" | "Budget" | "Activity" | "Accounts" | "Savings" | "Books";
+
+const MONTH_OPTIONS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
 export default function App({
   initialData = null,
+  initialTab = "Home",
 }: {
   initialData?: Row | null;
+  initialTab?: TabName;
 }) {
   const [data, setData] = useState<Row | null>(initialData),
     [authRequired, setAuthRequired] = useState(false),
@@ -121,9 +149,7 @@ export default function App({
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
-    [tab, setTab] = useState<
-      "Budget" | "Activity" | "Accounts" | "Savings" | "Books"
-    >("Budget"),
+    [tab, setTab] = useState<TabName>(initialTab),
     [activitySub, setActivitySub] = useState<"list" | "import">("list"),
     [booksSub, setBooksSub] = useState<
       "pnl" | "balance" | "investments" | "ledger" | "backup"
@@ -660,7 +686,24 @@ export default function App({
       : activeCategories[0]?.id || "";
 
   const [mYear, mNum] = month.split("-").map(Number);
-  const prevMonth = `${String(mNum === 1 ? mYear - 1 : mYear).padStart(4, "0")}-${String(mNum === 1 ? 12 : mNum - 1).padStart(2, "0")}`;
+  const currentMonth = currentDate.slice(0, 7);
+  const currentYear = Number(currentMonth.slice(0, 4));
+  const dataYears = [
+    currentYear - 3,
+    currentYear + 3,
+    year,
+    ...tx.map((t) => Number(String(t.date || "").slice(0, 4))),
+    ...((data.allocations || []) as Row[]).map((a) =>
+      Number(String(a.month || "").slice(0, 4)),
+    ),
+  ].filter((y) => Number.isInteger(y) && y >= 2000 && y <= 2200);
+  const minPickerYear = Math.min(...dataYears);
+  const maxPickerYear = Math.max(...dataYears);
+  const yearOptions = Array.from(
+    { length: maxPickerYear - minPickerYear + 1 },
+    (_, i) => minPickerYear + i,
+  );
+  const prevMonth = shiftMonth(month, -1);
   const prevByCat = new Map<string, number>();
   for (const a of (data.allocations || []) as Row[]) {
     if (String(a.month).startsWith(prevMonth)) {
@@ -689,7 +732,14 @@ export default function App({
         </a>
         <nav>
           {(
-            ["Budget", "Activity", "Accounts", "Savings", "Books"] as const
+            [
+              "Home",
+              "Budget",
+              "Activity",
+              "Accounts",
+              "Savings",
+              "Books",
+            ] as const
           ).map((name) => (
             <button
               aria-current={tab === name ? "page" : undefined}
@@ -778,6 +828,64 @@ export default function App({
             </div>
           )}
 
+          {tab === "Home" && (
+            <HomeView
+              data={data}
+              currentMonth={currentMonth}
+              budget={calculate(data as any, currentMonth)}
+              activeAccounts={activeAccounts}
+              activeCategories={activeCategories}
+              bankAndCashTotal={bankAndCashTotal}
+              creditDebtTotal={creditDebtTotal}
+              netAccountsTotal={netAccountsTotal}
+              unpaidInMonth={unpaidInMonth}
+              activeTx={activeTx}
+              quickAmount={quickAmount}
+              setQuickAmount={setQuickAmount}
+              quickPayee={quickPayee}
+              setQuickPayee={setQuickPayee}
+              effectiveQuickCategory={effectiveQuickCategory}
+              setQuickCategory={setQuickCategory}
+              effectiveQuickAccount={effectiveQuickAccount}
+              setQuickAccount={setQuickAccount}
+              busy={busy}
+              online={online}
+              fmt={fmt}
+              onQuickAdd={(e) => {
+                e.preventDefault();
+                run(async () => {
+                  const amount = toMinor(quickAmount);
+                  await api("/transactions", {
+                    kind: "expense",
+                    date: currentDate,
+                    payee: quickPayee.trim(),
+                    memo: "",
+                    amount,
+                    account_id: effectiveQuickAccount,
+                    splits: [{ category_id: effectiveQuickCategory, amount }],
+                  });
+                  setQuickAmount("");
+                  setQuickPayee("");
+                  setNotice("Expense added.");
+                  await refresh();
+                });
+              }}
+              onOpen={(name, row = null) => open(name, row)}
+              onNavigate={(nextTab) => {
+                setTab(nextTab);
+                if (nextTab === "Activity") setActivitySub("list");
+                setNotice("");
+              }}
+              renderRecentTable={(rows) => (
+                <ActivityTable
+                  rows={rows}
+                  fmt={fmt}
+                  onVoid={(r) => open("void", r)}
+                />
+              )}
+            />
+          )}
+
           {tab === "Budget" && (
             <>
               <div className="topbar">
@@ -797,17 +905,70 @@ export default function App({
                       Annual
                     </button>
                   </div>
-                  <input
-                    aria-label="Budget month"
-                    className="month-input"
-                    type="month"
-                    min="2000-01"
-                    max="2200-12"
-                    value={month}
-                    onChange={(e) =>
-                      setMonth(e.target.value || today.slice(0, 7))
-                    }
-                  />
+                  <div className="period-picker">
+                    <button
+                      type="button"
+                      className="btn-ghost icon-btn"
+                      aria-label={annual ? "Previous year" : "Previous month"}
+                      onClick={() =>
+                        setMonth(shiftMonth(month, annual ? -12 : -1))
+                      }
+                    >
+                      ‹
+                    </button>
+                    {!annual && (
+                      <select
+                        aria-label="Budget month"
+                        value={String(mNum).padStart(2, "0")}
+                        onChange={(e) => setMonth(`${year}-${e.target.value}`)}
+                      >
+                        {MONTH_OPTIONS.map((label, idx) => {
+                          const val = String(idx + 1).padStart(2, "0");
+                          return (
+                            <option key={val} value={val}>
+                              {label}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    )}
+                    <select
+                      aria-label="Budget year"
+                      value={String(year)}
+                      onChange={(e) =>
+                        setMonth(
+                          `${e.target.value}-${String(mNum).padStart(2, "0")}`,
+                        )
+                      }
+                    >
+                      {yearOptions.map((y) => (
+                        <option key={y} value={String(y)}>
+                          {y}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-ghost icon-btn"
+                      aria-label={annual ? "Next year" : "Next month"}
+                      onClick={() =>
+                        setMonth(shiftMonth(month, annual ? 12 : 1))
+                      }
+                    >
+                      ›
+                    </button>
+                    {(annual
+                      ? year !== currentYear
+                      : month !== currentMonth) && (
+                      <button
+                        type="button"
+                        className="btn-text btn-sm"
+                        onClick={() => setMonth(currentMonth)}
+                      >
+                        {annual ? "This year" : "Today"}
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <button
                   disabled={busy || !online}
@@ -824,7 +985,7 @@ export default function App({
                     <button
                       className="btn-ghost btn-sm"
                       onClick={() => open("allocation")}
-                      disabled={!data.categories.length}
+                      disabled={!activeCategories.length}
                     >
                       Assign
                     </button>
@@ -863,99 +1024,10 @@ export default function App({
                     {fmt(b.available)}
                   </strong>
                   <span className="metric-sub">
-                    {b.categories.length} envelopes
+                    {activeBudgetCategories.length} envelopes
                   </span>
                 </article>
               </section>
-
-              {activeAccounts.length > 0 && activeCategories.length > 0 && (
-                <section className="card">
-                  <form
-                    className="quick-add"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      run(async () => {
-                        const amount = toMinor(quickAmount);
-                        await api("/transactions", {
-                          kind: "expense",
-                          date: currentDate,
-                          payee: quickPayee.trim(),
-                          memo: "",
-                          amount,
-                          account_id: effectiveQuickAccount,
-                          splits: [
-                            { category_id: effectiveQuickCategory, amount },
-                          ],
-                        });
-                        setQuickAmount("");
-                        setQuickPayee("");
-                        setNotice("Expense added.");
-                        await refresh();
-                      });
-                    }}
-                  >
-                    <input
-                      aria-label="Quick expense amount"
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      placeholder="0.00"
-                      value={quickAmount}
-                      onChange={(e) => setQuickAmount(e.target.value)}
-                      required
-                    />
-                    <input
-                      aria-label="Quick expense payee"
-                      type="text"
-                      placeholder="Quick expense (e.g. Coffee, Groceries)…"
-                      value={quickPayee}
-                      onChange={(e) => setQuickPayee(e.target.value)}
-                      required
-                    />
-                    <select
-                      aria-label="Quick expense envelope"
-                      value={effectiveQuickCategory}
-                      onChange={(e) => setQuickCategory(e.target.value)}
-                    >
-                      {activeCategories.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label="Quick expense account"
-                      value={effectiveQuickAccount}
-                      onChange={(e) => setQuickAccount(e.target.value)}
-                    >
-                      {activeAccounts.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                        </option>
-                      ))}
-                    </select>
-                    <button disabled={busy || !online}>Add</button>
-                  </form>
-                </section>
-              )}
-
-              {unpaidInMonth.length > 0 && (
-                <div className="alert warn">
-                  <span>
-                    {unpaidInMonth.length} installment(s) due in {month} (
-                    {fmt(
-                      unpaidInMonth.reduce((s, p) => s + Number(p.amount), 0),
-                    )}
-                    )
-                  </span>
-                  <button
-                    className="btn-text btn-sm"
-                    onClick={() => setTab("Accounts")}
-                  >
-                    Review →
-                  </button>
-                </div>
-              )}
 
               <section className="card">
                 <div className="card-head">
@@ -1139,28 +1211,6 @@ export default function App({
                   </details>
                 )}
               </section>
-
-              {activeTx.length > 0 && (
-                <section className="card">
-                  <div className="card-head">
-                    <h2>Recent</h2>
-                    <button
-                      className="btn-text btn-sm"
-                      onClick={() => {
-                        setTab("Activity");
-                        setActivitySub("list");
-                      }}
-                    >
-                      All activity →
-                    </button>
-                  </div>
-                  <ActivityTable
-                    rows={activeTx.slice(0, 5)}
-                    fmt={fmt}
-                    onVoid={(r) => open("void", r)}
-                  />
-                </section>
-              )}
             </>
           )}
 

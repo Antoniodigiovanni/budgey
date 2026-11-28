@@ -938,6 +938,44 @@ details.collapse-box[open] summary {
   padding: 8px 0;
 }
 
+/* Period selector & Home bars */
+.period-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.period-picker select {
+  width: auto;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.bar-list {
+  display: grid;
+  gap: 12px;
+}
+.bar-row {
+  display: grid;
+  gap: 5px;
+}
+.bar-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+.bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--text);
+}
+
 :focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 2px;
@@ -986,8 +1024,8 @@ details.collapse-box[open] summary {
     flex-direction: column;
     justify-content: center;
     gap: 3px;
-    padding: 6px 4px;
-    font-size: 11px;
+    padding: 6px 2px;
+    font-size: 10px;
   }
   .app > main {
     margin-left: 0;

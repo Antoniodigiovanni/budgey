@@ -8,33 +8,43 @@ import Imports from "../src/ImportsView";
 import Projections from "../src/ProjectionsView";
 
 test("empty production household renders real zero balances and onboarding actions without sample data", () => {
-  const html = renderToStaticMarkup(
-    <App
-      initialData={{
-        household: {
-          name: "Test household",
-          currency: "EUR",
-          starting_funds: 0,
-          demo: false,
-        },
-        accounts: [],
-        categories: [],
-        targets: [],
-        allocations: [],
-        transactions: [],
-        profiles: [],
-        batches: [],
-        reconciliations: [],
-      }}
-    />,
+  const emptyState = {
+    household: {
+      name: "Test household",
+      currency: "EUR",
+      starting_funds: 0,
+      demo: false,
+    },
+    accounts: [],
+    categories: [],
+    targets: [],
+    allocations: [],
+    transactions: [],
+    profiles: [],
+    batches: [],
+    reconciliations: [],
+  };
+  const homeHtml = renderToStaticMarkup(<App initialData={emptyState} />);
+  assert.match(homeHtml, /Spending by envelope/);
+  assert.match(homeHtml, /Income vs Expenses/);
+  assert.match(homeHtml, /Add account/);
+  assert.match(homeHtml, /Create an envelope/);
+  assert.match(homeHtml, /Add transaction/);
+  assert.match(homeHtml, /€0\.00/);
+  assert.doesNotMatch(
+    homeHtml,
+    /DEVELOPMENT DEMO|The corner market|Sunday coffee/,
   );
-  assert.match(html, /No envelopes yet/);
-  assert.match(html, /Create an envelope/);
-  assert.match(html, /Add transaction/);
-  assert.match(html, /€0\.00/);
-  assert.doesNotMatch(html, /DEVELOPMENT DEMO|The corner market|Sunday coffee/);
-  assert.match(html, /aria-current="page"/);
-  assert.match(html, /Switch to dark mode/);
+  assert.match(homeHtml, /aria-current="page"/);
+  assert.match(homeHtml, /Switch to dark mode/);
+
+  const budgetHtml = renderToStaticMarkup(
+    <App initialData={emptyState} initialTab="Budget" />,
+  );
+  assert.match(budgetHtml, /No envelopes yet/);
+  assert.match(budgetHtml, /<select aria-label="Budget month"/);
+  assert.match(budgetHtml, /<select aria-label="Budget year"/);
+  assert.doesNotMatch(budgetHtml, /type="month"/);
 });
 
 test("new Accounting, Projections, and Imports components render cleanly", () => {
