@@ -148,6 +148,10 @@ export default function Imports({
   );
   const [stripCurrency, setStripCurrency] = useState(true);
 
+  // Local feedback for async steps (so errors stay visible next to action buttons)
+  const [localBusy, setLocalBusy] = useState(false);
+  const [localError, setLocalError] = useState("");
+
   // Review state
   const [review, setReview] = useState<Row | null>(null);
   const [decisions, setDecisions] = useState<Record<number, string>>({});
@@ -349,17 +353,23 @@ export default function Imports({
     const lower = file.name.toLowerCase();
     const isExcel = lower.endsWith(".xlsx") || lower.endsWith(".xls");
     if (!isExcel && file.size > 1500000) {
-      setError("File exceeds 1.5 MB");
+      const msg = "File exceeds 1.5 MB";
+      setLocalError(msg);
+      setError(msg);
       return;
     }
     if (isExcel && file.size > 6000000) {
-      setError("Excel file exceeds 6 MB");
+      const msg = "Excel file exceeds 6 MB";
+      setLocalError(msg);
+      setError(msg);
       return;
     }
+    setLocalError("");
     setError("");
     setNotice("");
 
     if (isExcel) {
+      setLocalBusy(true);
       try {
         if (!online) throw Error("Reconnect before uploading Excel files");
         const base64 = await new Promise<string>((resolve, reject) => {
@@ -391,10 +401,13 @@ export default function Imports({
           );
         }
       } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Could not parse Excel file";
         setRawText("");
-        setError(
-          err instanceof Error ? err.message : "Could not parse Excel file",
-        );
+        setLocalError(msg);
+        setError(msg);
+      } finally {
+        setLocalBusy(false);
       }
       return;
     }
@@ -419,27 +432,37 @@ export default function Imports({
         );
       })
       .catch(() => {
+        const msg = "File must be valid UTF-8.";
         setRawText("");
-        setError("File must be valid UTF-8.");
+        setLocalError(msg);
+        setError(msg);
       });
   };
 
   const previewWithProfile = async (selectedProfileId: string) => {
     if (!accountId) throw Error("Choose an account first");
     if (!rawText) throw Error("Choose a file first");
-    const r = await api("/imports/preview", {
-      account_id: accountId,
-      profile_id: selectedProfileId,
-      filename,
-      csv: rawText,
-    });
-    await refresh();
-    await loadReviewBatch(r.id, Boolean(r.repeated));
+    setLocalBusy(true);
+    setLocalError("");
+    try {
+      const r = await api("/imports/preview", {
+        account_id: accountId,
+        profile_id: selectedProfileId,
+        filename,
+        csv: rawText,
+      });
+      await refresh();
+      await loadReviewBatch(r.id, Boolean(r.repeated));
+    } finally {
+      setLocalBusy(false);
+    }
   };
 
   const saveMappingAndPreview = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLocalError("");
     setError("");
+    setLocalBusy(true);
     try {
       if (!online) throw Error("Reconnect before importing");
       if (!accountId) throw Error("Choose an account first");
@@ -471,9 +494,12 @@ export default function Imports({
       setProfileId(created.id);
       await previewWithProfile(created.id);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to map and preview",
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to map and preview";
+      setLocalError(msg);
+      setError(msg);
+    } finally {
+      setLocalBusy(false);
     }
   };
 
@@ -559,10 +585,14 @@ export default function Imports({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                setLocalError("");
+                setError("");
                 if (profileId && rawText) {
-                  previewWithProfile(profileId).catch((err) =>
-                    setError((err as Error).message),
-                  );
+                  previewWithProfile(profileId).catch((err) => {
+                    const msg = (err as Error).message;
+                    setLocalError(msg);
+                    setError(msg);
+                  });
                 } else {
                   setStep(2);
                 }
@@ -619,9 +649,22 @@ export default function Imports({
                 </p>
               )}
 
+              {localError && (
+                <div className="alert err" role="alert">
+                  {localError}
+                </div>
+              )}
+
               <div className="row-actions">
-                <button type="submit" disabled={busy || !online || !rawText}>
-                  {profileId ? "Preview import →" : "Map fields →"}
+                <button
+                  type="submit"
+                  disabled={busy || localBusy || !online || !rawText}
+                >
+                  {localBusy
+                    ? "Loading…"
+                    : profileId
+                      ? "Preview import →"
+                      : "Map fields →"}
                 </button>
                 {profileId && rawText && (
                   <button
@@ -877,9 +920,15 @@ export default function Imports({
                 </label>
               </details>
 
+              {localError && (
+                <div className="alert err" role="alert">
+                  {localError}
+                </div>
+              )}
+
               <div className="row-actions">
-                <button disabled={busy || !online || !rawText}>
-                  Preview rows →
+                <button disabled={busy || localBusy || !online || !rawText}>
+                  {localBusy ? "Previewing…" : "Preview rows →"}
                 </button>
               </div>
             </form>
