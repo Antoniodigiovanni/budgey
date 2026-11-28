@@ -177,6 +177,7 @@ export default function App({
     [catCadence, setCatCadence] = useState<"monthly" | "yearly">("monthly"),
     [catTargetInput, setCatTargetInput] = useState(""),
     [allocAmount, setAllocAmount] = useState(""),
+    [reordering, setReordering] = useState(false),
     [menu, setMenu] = useState<{
       entity: "categories" | "accounts";
       row: Row;
@@ -723,6 +724,47 @@ export default function App({
   const copyablePrevCount = copyablePrev.length;
   const copyablePrevTotal = copyablePrev.reduce((s, x) => s + x.prevAmount, 0);
 
+  const totalAnnualTarget = activeBudgetCategories.reduce(
+    (s, c) => s + Number(c.target || 0),
+    0,
+  );
+  const totalMonthlyTarget = activeBudgetCategories.reduce(
+    (s, c) => s + Math.round(Number(c.target || 0) / 12),
+    0,
+  );
+  const totalActiveAssigned = activeBudgetCategories.reduce(
+    (s, c) => s + Number(c.assigned || 0),
+    0,
+  );
+  const totalActivePlanned = activeBudgetCategories.reduce(
+    (s, c) => s + Number(c.planned || 0),
+    0,
+  );
+  const totalActiveSpent = activeBudgetCategories.reduce(
+    (s, c) => s + Number(c.spent || 0),
+    0,
+  );
+  const totalActiveActual = activeBudgetCategories.reduce(
+    (s, c) => s + Number(c.actual || 0),
+    0,
+  );
+  const totalActiveAvailable = activeBudgetCategories.reduce(
+    (s, c) => s + Number(c.available || 0),
+    0,
+  );
+
+  const reorderEnvelope = (idx: number, delta: -1 | 1) => {
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= activeBudgetCategories.length) return;
+    const ids = activeBudgetCategories.map((c) => c.id);
+    const [moved] = ids.splice(idx, 1);
+    ids.splice(nextIdx, 0, moved);
+    run(async () => {
+      await api("/categories/reorder", { ids });
+      await refresh();
+    });
+  };
+
   return (
     <div className="app">
       <aside inert={!!modal}>
@@ -747,6 +789,7 @@ export default function App({
               key={name}
               onClick={() => {
                 setTab(name);
+                setReordering(false);
                 setNotice("");
               }}
             >
@@ -1031,9 +1074,19 @@ export default function App({
 
               <section className="card">
                 <div className="card-head">
-                  <h2>Envelopes</h2>
+                  <div>
+                    <h2>Envelopes</h2>
+                    {totalAnnualTarget > 0 && (
+                      <span className="hint">
+                        Planned{" "}
+                        {fmt(annual ? totalAnnualTarget : totalMonthlyTarget)}
+                        {annual ? "/yr" : "/mo"}
+                        {!annual ? ` (${fmt(totalAnnualTarget)}/yr)` : ""}
+                      </span>
+                    )}
+                  </div>
                   <div className="row-actions">
-                    {!annual && copyablePrevCount > 0 && (
+                    {!annual && copyablePrevCount > 0 && !reordering && (
                       <button
                         className="btn-ghost btn-sm"
                         disabled={busy || !online}
@@ -1054,7 +1107,7 @@ export default function App({
                         Copy last month
                       </button>
                     )}
-                    {activeCategories.length >= 2 && (
+                    {activeCategories.length >= 2 && !reordering && (
                       <button
                         className="btn-ghost btn-sm"
                         onClick={() => open("move")}
@@ -1062,12 +1115,23 @@ export default function App({
                         Move
                       </button>
                     )}
-                    <button
-                      className="btn-ghost btn-sm"
-                      onClick={() => open("category")}
-                    >
-                      + Envelope
-                    </button>
+                    {activeBudgetCategories.length >= 2 && (
+                      <button
+                        type="button"
+                        className={reordering ? "btn-sm" : "btn-ghost btn-sm"}
+                        onClick={() => setReordering((v) => !v)}
+                      >
+                        {reordering ? "Done" : "Reorder"}
+                      </button>
+                    )}
+                    {!reordering && (
+                      <button
+                        className="btn-ghost btn-sm"
+                        onClick={() => open("category")}
+                      >
+                        + Envelope
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1097,7 +1161,7 @@ export default function App({
                         </tr>
                       </thead>
                       <tbody>
-                        {activeBudgetCategories.map((c) => (
+                        {activeBudgetCategories.map((c, idx) => (
                           <tr key={c.id}>
                             <td>
                               <span className="cell-main">{c.name}</span>
@@ -1145,23 +1209,73 @@ export default function App({
                               </span>
                             </td>
                             <td className="num">
-                              <button
-                                type="button"
-                                aria-label={"Actions for " + c.name}
-                                aria-haspopup="menu"
-                                aria-expanded={
-                                  menu?.entity === "categories" &&
-                                  menu?.row.id === c.id
-                                }
-                                className="btn-text btn-sm"
-                                onClick={(e) => openMenu(e, "categories", c)}
-                              >
-                                •••
-                              </button>
+                              {reordering ? (
+                                <span
+                                  className="row-actions"
+                                  style={{ justifyContent: "flex-end", gap: 4 }}
+                                >
+                                  <button
+                                    type="button"
+                                    className="btn-ghost icon-btn"
+                                    aria-label={"Move " + c.name + " up"}
+                                    disabled={busy || !online || idx === 0}
+                                    onClick={() => reorderEnvelope(idx, -1)}
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-ghost icon-btn"
+                                    aria-label={"Move " + c.name + " down"}
+                                    disabled={
+                                      busy ||
+                                      !online ||
+                                      idx === activeBudgetCategories.length - 1
+                                    }
+                                    onClick={() => reorderEnvelope(idx, 1)}
+                                  >
+                                    ↓
+                                  </button>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  aria-label={"Actions for " + c.name}
+                                  aria-haspopup="menu"
+                                  aria-expanded={
+                                    menu?.entity === "categories" &&
+                                    menu?.row.id === c.id
+                                  }
+                                  className="btn-text btn-sm"
+                                  onClick={(e) => openMenu(e, "categories", c)}
+                                >
+                                  •••
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}
                       </tbody>
+                      <tfoot>
+                        <tr>
+                          <th>
+                            Total
+                            {totalAnnualTarget > 0
+                              ? ` · Target ${fmt(annual ? totalAnnualTarget : totalMonthlyTarget)}${annual ? "/yr" : "/mo"}`
+                              : ""}
+                          </th>
+                          <th className="num">
+                            {fmt(
+                              annual ? totalActivePlanned : totalActiveAssigned,
+                            )}
+                          </th>
+                          <th className="num">
+                            {fmt(annual ? totalActiveActual : totalActiveSpent)}
+                          </th>
+                          <th className="num">{fmt(totalActiveAvailable)}</th>
+                          <th />
+                        </tr>
+                      </tfoot>
                     </table>
                   </div>
                 )}

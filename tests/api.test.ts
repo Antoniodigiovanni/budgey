@@ -1014,3 +1014,61 @@ test("delete removes unused envelopes and accounts safely while blocking records
     db.close();
   }
 });
+
+test("reorder updates persistent envelope sort_order and appends new envelopes at the end", async () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  const app = await createApp(db, { APP_ENV: "test", AUTH_MODE: "local" });
+  const headers = {
+    "Content-Type": "application/json",
+    Origin: "http://127.0.0.1:3101",
+  };
+  const postApi = async (path: string, body: unknown) => {
+    const r = await dispatch(
+      app,
+      "POST",
+      "/api" + path,
+      { ...headers, "Idempotency-Key": crypto.randomUUID() },
+      body,
+    );
+    return { status: r.status, body: r.json() };
+  };
+
+  try {
+    await postApi("/setup", {
+      name: "Home",
+      currency: "EUR",
+      timezone: "UTC",
+      starting_funds: 0,
+    });
+    const a = await postApi("/categories", { name: "Alpha", rollover: false });
+    const b = await postApi("/categories", { name: "Beta", rollover: false });
+    const c = await postApi("/categories", { name: "Gamma", rollover: false });
+
+    let state = (await dispatch(app, "GET", "/api/state")).json();
+    assert.deepEqual(
+      state.categories.map((x: any) => x.name),
+      ["Alpha", "Beta", "Gamma"],
+    );
+
+    const reordered = await postApi("/categories/reorder", {
+      ids: [c.body.id, a.body.id, b.body.id],
+    });
+    assert.equal(reordered.status, 200);
+
+    state = (await dispatch(app, "GET", "/api/state")).json();
+    assert.deepEqual(
+      state.categories.map((x: any) => x.name),
+      ["Gamma", "Alpha", "Beta"],
+    );
+
+    await postApi("/categories", { name: "Delta", rollover: false });
+    state = (await dispatch(app, "GET", "/api/state")).json();
+    assert.deepEqual(
+      state.categories.map((x: any) => x.name),
+      ["Gamma", "Alpha", "Beta", "Delta"],
+    );
+  } finally {
+    db.close();
+  }
+});

@@ -69,7 +69,7 @@ function loadLedgerState(db: DatabaseSync, h: string) {
 
   const categories = all<Row>(
     db,
-    "SELECT * FROM categories WHERE household_id=? ORDER BY name",
+    "SELECT * FROM categories WHERE household_id=? ORDER BY sort_order, name",
     [h],
   ).map((c) => ({
     ...c,
@@ -215,7 +215,7 @@ export async function createApp(
     try {
       const r = get<{ name: string }>(
         db,
-        "SELECT name FROM schema_migrations WHERE name='007_allow_delete_unused_category_allocations.sql'",
+        "SELECT name FROM schema_migrations WHERE name='008_category_sort_order.sql'",
       );
       if (!r) throw Error("Migration pending");
       res.json({ status: "ready" });
@@ -630,10 +630,18 @@ export async function createApp(
         throw new InputError("Initial month required");
       }
       const id = randomUUID();
+      const nextOrder =
+        Number(
+          get<{ m: number }>(
+            db,
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM categories WHERE household_id=?",
+            [h],
+          )?.m || 0,
+        ) + 1;
       run(
         db,
-        "INSERT INTO categories(id,household_id,name,rollover) VALUES(?,?,?,?)",
-        [id, h, b.name, b.rollover ? 1 : 0],
+        "INSERT INTO categories(id,household_id,name,rollover,sort_order) VALUES(?,?,?,?,?)",
+        [id, h, b.name, b.rollover ? 1 : 0, nextOrder],
       );
       if (b.annual_target && b.annual_target > 0) {
         const targetYear = b.target_year ?? new Date().getUTCFullYear();
@@ -657,6 +665,40 @@ export async function createApp(
         rollover: Boolean(row.rollover),
         archived: Boolean(row.archived),
       };
+    }),
+  );
+
+  app.post("/api/categories/reorder", (req, res) =>
+    write(req, res, (h) => {
+      const b = z
+        .object({ ids: z.array(z.string().uuid()).min(1).max(500) })
+        .parse(req.body);
+      if (new Set(b.ids).size !== b.ids.length) {
+        throw new InputError("Duplicate envelope IDs in order");
+      }
+      const owned = all<{ id: string }>(
+        db,
+        "SELECT id FROM categories WHERE household_id=? ORDER BY sort_order, name",
+        [h],
+      ).map((r) => r.id);
+      const ownedSet = new Set(owned);
+      if (b.ids.some((id) => !ownedSet.has(id))) {
+        throw new InputError("Invalid envelope order");
+      }
+      const inList = new Set(b.ids);
+      const rest = owned.filter((id) => !inList.has(id));
+      const fullOrder = [...b.ids, ...rest];
+      fullOrder.forEach((id, idx) => {
+        run(
+          db,
+          "UPDATE categories SET sort_order=? WHERE household_id=? AND id=?",
+          [idx + 1, h, id],
+        );
+      });
+      audit(db, h, res.locals.actor, "reorder-categories", h, {
+        count: b.ids.length,
+      });
+      return { ok: true };
     }),
   );
 
