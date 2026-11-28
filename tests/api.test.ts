@@ -1072,3 +1072,113 @@ test("reorder updates persistent envelope sort_order and appends new envelopes a
     db.close();
   }
 });
+
+test("POST /api/imports/extract unpacks Excel spreadsheet and feeds preview", async () => {
+  const XLSX = await import("xlsx");
+  const db = openDb(":memory:");
+  migrate(db);
+  const app = await createApp(db, { APP_ENV: "test", AUTH_MODE: "local" });
+  const headers = {
+    "Content-Type": "application/json",
+    Origin: "http://127.0.0.1:3101",
+  };
+  const postApi = async (path: string, body: unknown) => {
+    const r = await dispatch(
+      app,
+      "POST",
+      "/api" + path,
+      { ...headers, "Idempotency-Key": crypto.randomUUID() },
+      body,
+    );
+    return { status: r.status, body: r.json() };
+  };
+
+  try {
+    await postApi("/setup", {
+      name: "Home",
+      currency: "EUR",
+      timezone: "UTC",
+      starting_funds: 0,
+    });
+    const bank = await postApi("/accounts", {
+      name: "Fineco",
+      type: "checking",
+      opening_date: "2026-01-01",
+      opening_balance: 100000,
+    });
+    const food = await postApi("/categories", {
+      name: "Alimentari",
+      rollover: false,
+    });
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ["Conto Corrente: 6218642"],
+      ["Risultati Ricerca"],
+      [
+        "Data_Operazione",
+        "Data_Valuta",
+        "Entrate",
+        "Uscite",
+        "Descrizione",
+        "Descrizione_Completa",
+        "Stato",
+        "Moneymap",
+      ],
+      [
+        "27/11/2026",
+        "25/11/2026",
+        "",
+        -9.98,
+        "Pagamento Visa Debit",
+        "CRF MKT COR2590",
+        "Contabilizzato",
+        "Alimentari",
+      ],
+    ]);
+    XLSX.utils.book_append_sheet(wb, ws, "Movimenti");
+    const b64 = XLSX.write(wb, { type: "base64", bookType: "xlsx" });
+
+    const ext = await postApi("/imports/extract", {
+      filename: "fineco.xlsx",
+      content_base64: b64,
+    });
+    assert.equal(ext.status, 200);
+    assert.equal(ext.body.skippedRows, 2);
+
+    const prof = await postApi("/profiles", {
+      name: "Fineco",
+      config: {
+        format: "csv",
+        date: "Data_Valuta",
+        payee: "Descrizione_Completa",
+        debit: "Uscite",
+        credit: "Entrate",
+        categoryColumn: "Moneymap",
+        source: "fineco",
+        dateFormat: ext.body.detectedDateFormat,
+        decimal: ext.body.detectedDecimal,
+        thousands: ",",
+        delimiter: ",",
+      },
+    });
+    assert.equal(prof.status, 200);
+
+    const prev = await postApi("/imports/preview", {
+      account_id: bank.body.id,
+      profile_id: prof.body.id,
+      filename: "fineco.xlsx",
+      csv: ext.body.csv,
+    });
+    assert.equal(prev.status, 200);
+    const batch = (
+      await dispatch(app, "GET", `/api/imports/${prev.body.id}`)
+    ).json();
+    assert.equal(batch.rows.length, 1);
+    assert.equal(batch.rows[0].error, null);
+    assert.equal(batch.rows[0].parsed.amount, 998);
+    assert.equal(batch.rows[0].parsed.splits[0].category_id, food.body.id);
+  } finally {
+    db.close();
+  }
+});

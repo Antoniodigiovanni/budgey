@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as XLSX from "xlsx";
 import { parseImport, mappingSchema } from "../server/imports.js";
+import { extractSpreadsheet } from "../server/excel.js";
 
 const cat = "10000000-0000-4000-8000-000000000001";
 const cat2 = "10000000-0000-4000-8000-000000000002";
@@ -109,4 +111,120 @@ test("JSON multi-source import, currency symbol stripping, ISO dates, and catego
   ]);
   assert.equal(rows[1].parsed.amount, 2000);
   assert.equal(rows[1].error, "Choose an expense category");
+});
+
+test("Fineco Excel extraction skips preamble rows and parses Uscite/Entrate + Data_Valuta + Moneymap", () => {
+  const aoa = [
+    ["Conto Corrente: 6218642"],
+    ["Intestazione Conto Corrente: ANTONIO"],
+    ["Periodo Dal: 30/08/2026 Al: 28/11/2026"],
+    [],
+    ["Saldo Finale: 32.401,60"],
+    ["Nota: Il saldo finale considera solo movimenti contabilizzati."],
+    [],
+    ["Nota: Per le carte di credito la data valuta è contabile."],
+    ["Nota: Per le carte di debito la data operazione può differire."],
+    [],
+    ["Risultati Ricerca"],
+    [],
+    [
+      "Data_Operazione",
+      "Data_Valuta",
+      "Entrate",
+      "Uscite",
+      "Descrizione",
+      "Descrizione_Completa",
+      "Stato",
+      "Moneymap",
+    ],
+    [
+      "-",
+      "28/11/2026",
+      "",
+      -12.95,
+      "VISA DEBIT",
+      "ESSELUNGA ADRIANO",
+      "Autorizzato",
+      "",
+    ],
+    [
+      "27/11/2026",
+      "27/11/2026",
+      2829.17,
+      "",
+      "Stipendio",
+      "Ord: CAD IT S.P.A.",
+      "Contabilizzato",
+      "Stipendio",
+    ],
+    [
+      "27/11/2026",
+      "25/11/2026",
+      "",
+      -9.98,
+      "Pagamento Visa Debit",
+      "CRF MKT COR2590 MILANO",
+      "Contabilizzato",
+      "Alimentari",
+    ],
+  ];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  XLSX.utils.book_append_sheet(wb, ws, "Movimenti");
+  const b64 = XLSX.write(wb, { type: "base64", bookType: "xlsx" });
+
+  const extracted = extractSpreadsheet(b64);
+  assert.equal(extracted.skippedRows, 12);
+  assert.equal(extracted.detectedDateFormat, "DD/MM/YYYY");
+  assert.equal(extracted.detectedDecimal, ".");
+  assert.deepEqual(extracted.headers, [
+    "Data_Operazione",
+    "Data_Valuta",
+    "Entrate",
+    "Uscite",
+    "Descrizione",
+    "Descrizione_Completa",
+    "Stato",
+    "Moneymap",
+  ]);
+
+  const parsed = parseImport(
+    extracted.csv,
+    {
+      format: "csv",
+      date: "Data_Valuta",
+      payee: "Descrizione_Completa",
+      debit: "Uscite",
+      credit: "Entrate",
+      memo: "Descrizione",
+      categoryColumn: "Moneymap",
+      source: "fineco",
+      dateFormat: extracted.detectedDateFormat,
+      decimal: extracted.detectedDecimal,
+      thousands: ",",
+      delimiter: ",",
+    },
+    "EUR",
+    [{ id: cat2, name: "Alimentari" }],
+  );
+
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[0].parsed.date, "2026-11-28");
+  assert.equal(parsed[0].parsed.payee, "ESSELUNGA ADRIANO");
+  assert.equal(parsed[0].parsed.kind, "expense");
+  assert.equal(parsed[0].parsed.amount, 1295);
+  assert.equal(parsed[0].error, "Choose an expense category");
+
+  assert.equal(parsed[1].parsed.date, "2026-11-27");
+  assert.equal(parsed[1].parsed.kind, "income");
+  assert.equal(parsed[1].parsed.amount, 282917);
+  assert.equal(parsed[1].error, null);
+
+  assert.equal(parsed[2].parsed.date, "2026-11-25");
+  assert.equal(parsed[2].parsed.kind, "expense");
+  assert.equal(parsed[2].parsed.amount, 998);
+  assert.deepEqual(parsed[2].parsed.splits, [
+    { category_id: cat2, amount: 998 },
+  ]);
+  assert.equal(parsed[2].error, null);
 });

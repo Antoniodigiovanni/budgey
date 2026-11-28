@@ -35,6 +35,7 @@ import {
 } from "./auth.js";
 import { audit, date, minor, moveAllocation, post } from "./ledger.js";
 import { mappingSchema, parseImport } from "./imports.js";
+import { extractSpreadsheet } from "./excel.js";
 import {
   createLinkedTransfer,
   createWealth,
@@ -224,7 +225,13 @@ export async function createApp(
     }
   });
 
-  app.use(express.json({ limit: "2mb" }));
+  const parseSmallJson = express.json({ limit: "2mb" });
+  const parseExtractJson = express.json({ limit: "8mb" });
+  app.use((req, res, next) =>
+    req.path === "/api/imports/extract"
+      ? parseExtractJson(req, res, next)
+      : parseSmallJson(req, res, next),
+  );
 
   function resolveActor(req: express.Request): string | null {
     if (authMode === "local") return ownerEmail(env);
@@ -1052,6 +1059,18 @@ export async function createApp(
       const r = get<Row>(db, "SELECT * FROM profiles WHERE id=?", [id])!;
       audit(db, h, res.locals.actor, "create-profile", r.id, b);
       return { ...r, config: JSON.parse(r.config) };
+    }),
+  );
+
+  app.post("/api/imports/extract", (req, res) =>
+    write(req, res, () => {
+      const b = z
+        .object({
+          filename: z.string().min(1).max(200),
+          content_base64: z.string().min(1).max(8500000),
+        })
+        .parse(req.body);
+      return extractSpreadsheet(b.content_base64);
     }),
   );
 

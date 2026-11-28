@@ -178,14 +178,23 @@ export default function Imports({
     }
     setSampleRows(detectedSample);
     setDateCol(
-      guessHeader(detectedHeaders, [/date/i, /posted/i, /time/i]) ||
+      guessHeader(detectedHeaders, [
+        /^data.?valuta$/i,
+        /^data.?operazione$/i,
+        /date/i,
+        /posted/i,
+        /time/i,
+        /\bdata\b/i,
+      ]) ||
         detectedHeaders[0] ||
         "",
     );
     setPayeeCol(
       guessHeader(detectedHeaders, [
+        /^descrizione.?completa$/i,
         /payee/i,
         /merchant/i,
+        /descrizione/i,
         /description/i,
         /name/i,
         /narrative/i,
@@ -193,9 +202,24 @@ export default function Imports({
         detectedHeaders[1] ||
         "",
     );
-    const debit = guessHeader(detectedHeaders, [/debit/i, /outflow/i]);
-    const credit = guessHeader(detectedHeaders, [/credit/i, /inflow/i]);
-    const amt = guessHeader(detectedHeaders, [/amount/i, /value/i, /total/i]);
+    const debit = guessHeader(detectedHeaders, [
+      /^uscite$/i,
+      /addebit/i,
+      /debit/i,
+      /outflow/i,
+    ]);
+    const credit = guessHeader(detectedHeaders, [
+      /^entrate$/i,
+      /accredit/i,
+      /credit/i,
+      /inflow/i,
+    ]);
+    const amt = guessHeader(detectedHeaders, [
+      /amount/i,
+      /importo/i,
+      /value/i,
+      /total/i,
+    ]);
     if (debit && credit) {
       setAmountMode("split");
       setDebitCol(debit);
@@ -207,12 +231,21 @@ export default function Imports({
       setDebitCol("");
       setCreditCol("");
     }
-    setCategoryCol(guessHeader(detectedHeaders, [/category/i, /envelope/i]));
+    setCategoryCol(
+      guessHeader(detectedHeaders, [
+        /moneymap/i,
+        /categori/i,
+        /category/i,
+        /envelope/i,
+      ]),
+    );
     setKindCol(guessHeader(detectedHeaders, [/^type$/i, /^kind$/i]));
     setExternalCol(
       guessHeader(detectedHeaders, [/id$/i, /reference/i, /txid/i]),
     );
-    setMemoCol(guessHeader(detectedHeaders, [/memo/i, /note/i]));
+    setMemoCol(
+      guessHeader(detectedHeaders, [/^descrizione$/i, /memo/i, /note/i]),
+    );
     setCurrencyCol(guessHeader(detectedHeaders, [/currency/i, /ccy/i]));
     if (!source) {
       setSource(
@@ -231,7 +264,9 @@ export default function Imports({
     }
   };
 
-  const applyPreset = (preset: "generic" | "eu" | "card" | "json") => {
+  const applyPreset = (
+    preset: "generic" | "eu" | "fineco" | "card" | "json",
+  ) => {
     if (preset === "generic") {
       setFormat("csv");
       setDelimiter(",");
@@ -246,6 +281,24 @@ export default function Imports({
       setDecimal(",");
       setThousands(".");
       setSign("negative-expense");
+    } else if (preset === "fineco") {
+      setFormat("csv");
+      setDelimiter(",");
+      setDateFormat("DD/MM/YYYY");
+      setDecimal(".");
+      setThousands(",");
+      setSign("negative-expense");
+      if (headers.includes("Data_Valuta")) setDateCol("Data_Valuta");
+      if (headers.includes("Descrizione_Completa"))
+        setPayeeCol("Descrizione_Completa");
+      if (headers.includes("Descrizione")) setMemoCol("Descrizione");
+      if (headers.includes("Uscite") && headers.includes("Entrate")) {
+        setAmountMode("split");
+        setDebitCol("Uscite");
+        setCreditCol("Entrate");
+        setAmountCol("");
+      }
+      if (headers.includes("Moneymap")) setCategoryCol("Moneymap");
     } else if (preset === "card") {
       setFormat("csv");
       setDelimiter(",");
@@ -291,12 +344,61 @@ export default function Imports({
     }
   };
 
-  const handleFileChange = (file: File | undefined) => {
+  const handleFileChange = async (file: File | undefined) => {
     if (!file) return;
-    if (file.size > 1500000) {
+    const lower = file.name.toLowerCase();
+    const isExcel = lower.endsWith(".xlsx") || lower.endsWith(".xls");
+    if (!isExcel && file.size > 1500000) {
       setError("File exceeds 1.5 MB");
       return;
     }
+    if (isExcel && file.size > 6000000) {
+      setError("Excel file exceeds 6 MB");
+      return;
+    }
+    setError("");
+    setNotice("");
+
+    if (isExcel) {
+      try {
+        if (!online) throw Error("Reconnect before uploading Excel files");
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(Error("Could not read Excel file"));
+          reader.readAsDataURL(file);
+        });
+        const extracted = await api("/imports/extract", {
+          filename: file.name,
+          content_base64: base64,
+        });
+        setRawText(extracted.csv);
+        setFilename(file.name);
+        setDateFormat(extracted.detectedDateFormat || "YYYY-MM-DD");
+        const dec: "." | "," = extracted.detectedDecimal === "," ? "," : ".";
+        setDecimal(dec);
+        setThousands(dec === "," ? "." : ",");
+        applyDetectedHeaders(
+          extracted.headers,
+          "csv",
+          ",",
+          extracted.sampleRows,
+          file.name,
+        );
+        if (extracted.skippedRows > 0) {
+          setNotice(
+            `Loaded Excel sheet "${extracted.sheetName}" (skipped ${extracted.skippedRows} header rows).`,
+          );
+        }
+      } catch (err) {
+        setRawText("");
+        setError(
+          err instanceof Error ? err.message : "Could not parse Excel file",
+        );
+      }
+      return;
+    }
+
     file
       .arrayBuffer()
       .then((buffer) =>
@@ -305,7 +407,6 @@ export default function Imports({
         ),
       )
       .then((s) => {
-        setError("");
         setRawText(s);
         setFilename(file.name);
         const detected = detectFilePreview(s, file.name);
@@ -452,7 +553,7 @@ export default function Imports({
       {step === 1 && (
         <div className="card">
           <div className="card-head">
-            <h2>Import transactions (CSV or JSON)</h2>
+            <h2>Import transactions (CSV, Excel, or JSON)</h2>
           </div>
           <div className="card-body">
             <form
@@ -485,11 +586,11 @@ export default function Imports({
                 </label>
 
                 <label>
-                  File (CSV, TSV, or JSON)
+                  File (CSV, Excel .xlsx/.xls, or JSON)
                   <input
                     type="file"
-                    accept=".csv,.tsv,.json,text/csv,application/json"
-                    onChange={(e) => handleFileChange(e.target.files?.[0])}
+                    accept=".csv,.tsv,.json,.xlsx,.xls,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                    onChange={(e) => void handleFileChange(e.target.files?.[0])}
                     required={!rawText}
                   />
                 </label>
@@ -646,6 +747,13 @@ export default function Imports({
                     onClick={() => applyPreset("eu")}
                   >
                     EU Semicolon (;)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => applyPreset("fineco")}
+                  >
+                    Fineco (Excel)
                   </button>
                   <button
                     type="button"

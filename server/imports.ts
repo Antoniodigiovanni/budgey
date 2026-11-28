@@ -215,11 +215,13 @@ export function parseImport(
         const debitRaw = cleanAmountCell(r[m.debit] || "", m.stripCurrency);
         const credit = creditRaw ? money(creditRaw, m.decimal, m.thousands) : 0;
         const debit = debitRaw ? money(debitRaw, m.decimal, m.thousands) : 0;
-        if (credit < 0 || debit < 0 || (credit > 0 && debit > 0))
+        if (credit < 0)
+          throw new InputError("Credit column must be nonnegative");
+        if (credit !== 0 && debit !== 0)
           throw new InputError(
-            "Debit/credit columns must be nonnegative with only one populated",
+            "Only one of debit or credit can be populated per row",
           );
-        n = credit - debit;
+        n = credit - Math.abs(debit);
       }
 
       if (m.amount && m.sign === "positive-expense") n = -n;

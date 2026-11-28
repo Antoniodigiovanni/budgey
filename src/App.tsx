@@ -951,67 +951,91 @@ export default function App({
                   <div className="period-picker">
                     <button
                       type="button"
-                      className="btn-ghost icon-btn"
                       aria-label={annual ? "Previous year" : "Previous month"}
                       onClick={() =>
                         setMonth(shiftMonth(month, annual ? -12 : -1))
                       }
                     >
-                      ‹
-                    </button>
-                    {!annual && (
-                      <select
-                        aria-label="Budget month"
-                        value={String(mNum).padStart(2, "0")}
-                        onChange={(e) => setMonth(`${year}-${e.target.value}`)}
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
                       >
-                        {MONTH_OPTIONS.map((label, idx) => {
-                          const val = String(idx + 1).padStart(2, "0");
-                          return (
-                            <option key={val} value={val}>
-                              {label}
-                            </option>
-                          );
-                        })}
+                        <path d="M15 18l-6-6 6-6" />
+                      </svg>
+                    </button>
+                    <div className="period-picker-fields">
+                      {!annual && (
+                        <select
+                          aria-label="Budget month"
+                          value={String(mNum).padStart(2, "0")}
+                          onChange={(e) =>
+                            setMonth(`${year}-${e.target.value}`)
+                          }
+                        >
+                          {MONTH_OPTIONS.map((label, idx) => {
+                            const val = String(idx + 1).padStart(2, "0");
+                            return (
+                              <option key={val} value={val}>
+                                {label}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      )}
+                      <select
+                        aria-label="Budget year"
+                        value={String(year)}
+                        onChange={(e) =>
+                          setMonth(
+                            `${e.target.value}-${String(mNum).padStart(2, "0")}`,
+                          )
+                        }
+                      >
+                        {yearOptions.map((y) => (
+                          <option key={y} value={String(y)}>
+                            {y}
+                          </option>
+                        ))}
                       </select>
-                    )}
-                    <select
-                      aria-label="Budget year"
-                      value={String(year)}
-                      onChange={(e) =>
-                        setMonth(
-                          `${e.target.value}-${String(mNum).padStart(2, "0")}`,
-                        )
-                      }
-                    >
-                      {yearOptions.map((y) => (
-                        <option key={y} value={String(y)}>
-                          {y}
-                        </option>
-                      ))}
-                    </select>
+                    </div>
                     <button
                       type="button"
-                      className="btn-ghost icon-btn"
                       aria-label={annual ? "Next year" : "Next month"}
                       onClick={() =>
                         setMonth(shiftMonth(month, annual ? 12 : 1))
                       }
                     >
-                      ›
-                    </button>
-                    {(annual
-                      ? year !== currentYear
-                      : month !== currentMonth) && (
-                      <button
-                        type="button"
-                        className="btn-text btn-sm"
-                        onClick={() => setMonth(currentMonth)}
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
                       >
-                        {annual ? "This year" : "Today"}
-                      </button>
-                    )}
+                        <path d="M9 18l6-6-6-6" />
+                      </svg>
+                    </button>
                   </div>
+                  {(annual ? year !== currentYear : month !== currentMonth) && (
+                    <button
+                      type="button"
+                      className="btn-text btn-sm"
+                      onClick={() => setMonth(currentMonth)}
+                    >
+                      {annual ? "This year" : "Today"}
+                    </button>
+                  )}
                 </div>
                 <button
                   disabled={busy || !online}

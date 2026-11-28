@@ -942,12 +942,50 @@ details.collapse-box[open] summary {
 .period-picker {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 2px;
+  height: 34px;
+  gap: 0;
+}
+.period-picker button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+}
+.period-picker button:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.period-picker-fields {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 2px;
 }
 .period-picker select {
+  appearance: none;
+  -webkit-appearance: none;
   width: auto;
-  padding: 6px 10px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
   font-size: 13px;
+  font-weight: 500;
+  padding: 0 8px;
+  cursor: pointer;
+  text-align: center;
+}
+.period-picker select:hover,
+.period-picker select:focus {
+  box-shadow: none;
+  background: var(--surface-muted);
 }
 .bar-list {
   display: grid;
