@@ -809,3 +809,82 @@ test("copy-previous copies last month allocations across year boundary and skips
     db.close();
   }
 });
+
+test("categories support one-step yearly setup with target/initial allocation and editing rollover/target", async () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  const app = await createApp(db, { APP_ENV: "test", AUTH_MODE: "local" });
+  const headers = {
+    "Content-Type": "application/json",
+    Origin: "http://127.0.0.1:3101",
+  };
+  const postApi = async (path: string, body: unknown) => {
+    const r = await dispatch(
+      app,
+      "POST",
+      "/api" + path,
+      { ...headers, "Idempotency-Key": crypto.randomUUID() },
+      body,
+    );
+    return { status: r.status, body: r.json() };
+  };
+
+  try {
+    await postApi("/setup", {
+      name: "Home",
+      currency: "EUR",
+      timezone: "UTC",
+      starting_funds: 100000,
+    });
+
+    // Create yearly envelope in one step with target and initial monthly share
+    const created = await postApi("/categories", {
+      name: "Car insurance",
+      rollover: true,
+      annual_target: 60000,
+      target_year: 2026,
+      initial_allocation: 5000,
+      initial_month: "2026-01-01",
+    });
+    assert.equal(created.status, 200);
+    assert.equal(created.body.rollover, true);
+
+    let state = (await dispatch(app, "GET", "/api/state")).json();
+    assert.equal(state.categories[0].rollover, true);
+    assert.equal(state.targets[0].amount, 60000);
+    assert.equal(state.targets[0].year, 2026);
+    assert.equal(state.allocations[0].amount, 5000);
+
+    // Edit rollover, name, and annual_target together
+    const updated = await postApi(`/categories/${created.body.id}/settings`, {
+      name: "Auto insurance",
+      archived: false,
+      rollover: false,
+      annual_target: 72000,
+      target_year: 2026,
+    });
+    assert.equal(updated.status, 200);
+
+    state = (await dispatch(app, "GET", "/api/state")).json();
+    assert.equal(state.categories[0].name, "Auto insurance");
+    assert.equal(state.categories[0].rollover, false);
+    assert.equal(state.targets[0].amount, 72000);
+
+    // Omitting rollover/target preserves existing values
+    const archivedOnly = await postApi(
+      `/categories/${created.body.id}/settings`,
+      {
+        name: "Auto insurance",
+        archived: true,
+      },
+    );
+    assert.equal(archivedOnly.status, 200);
+
+    state = (await dispatch(app, "GET", "/api/state")).json();
+    assert.equal(state.categories[0].archived, true);
+    assert.equal(state.categories[0].rollover, false);
+    assert.equal(state.targets[0].amount, 72000);
+  } finally {
+    db.close();
+  }
+});

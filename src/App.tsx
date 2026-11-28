@@ -148,6 +148,9 @@ export default function App({
     [quickPayee, setQuickPayee] = useState(""),
     [quickCategory, setQuickCategory] = useState(""),
     [quickAccount, setQuickAccount] = useState(""),
+    [catCadence, setCatCadence] = useState<"monthly" | "yearly">("monthly"),
+    [catTargetInput, setCatTargetInput] = useState(""),
+    [allocAmount, setAllocAmount] = useState(""),
     [theme, setTheme] = useState<Theme>(() => getEffectiveTheme());
 
   // Activity filters
@@ -317,6 +320,13 @@ export default function App({
     if (name === "count-cash" && row) {
       setCashCountInput((row.balance / 100).toFixed(2));
       setCashCountMode("compare");
+    }
+    if (name === "category") {
+      setCatCadence("monthly");
+      setCatTargetInput("");
+    }
+    if (name === "allocation") {
+      setAllocAmount("");
     }
     setModal(name);
     setError("");
@@ -955,8 +965,10 @@ export default function App({
                             <td>
                               <span className="cell-main">{c.name}</span>
                               <span className="cell-sub">
-                                {c.rollover ? "Rollover" : "Resets"} · Target{" "}
-                                {fmt(c.target)}
+                                {c.rollover ? "Rollover" : "Resets"}
+                                {c.target > 0
+                                  ? ` · ${fmt(Math.round(c.target / 12))}/mo (${fmt(c.target)}/yr)`
+                                  : ""}
                               </span>
                             </td>
                             <td className="num">
@@ -997,9 +1009,14 @@ export default function App({
                             </td>
                             <td className="num">
                               <button
-                                aria-label={"Set target for " + c.name}
+                                aria-label={"Edit " + c.name}
                                 className="btn-text btn-sm"
-                                onClick={() => open("target", c)}
+                                onClick={() =>
+                                  open("settings", {
+                                    ...c,
+                                    entity: "categories",
+                                  })
+                                }
                               >
                                 •••
                               </button>
@@ -1593,11 +1610,45 @@ export default function App({
                     {
                       name: f.get("name"),
                       archived: f.get("archived") === "on",
+                      ...(selected!.entity === "categories"
+                        ? {
+                            rollover: f.get("rollover") === "on",
+                            annual_target: toMinor(
+                              f.get("annual_target") || "0",
+                            ),
+                            target_year: year,
+                          }
+                        : {}),
                     },
                   ),
                 )}
               >
                 {field("Name", "name", "text", selected!.name)}
+                {selected!.entity === "categories" && (
+                  <>
+                    {field(
+                      `Annual target (${year})`,
+                      "annual_target",
+                      "number",
+                      ((selected!.target || 0) / 100).toFixed(2),
+                      false,
+                    )}
+                    {selected!.target > 0 && (
+                      <p className="hint">
+                        1/12th monthly share:{" "}
+                        {fmt(Math.round(selected!.target / 12))}/mo
+                      </p>
+                    )}
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        name="rollover"
+                        defaultChecked={Boolean(selected!.rollover)}
+                      />
+                      Rollover balance each month (yearly bills & sinking funds)
+                    </label>
+                  </>
+                )}
                 <label className="checkbox">
                   <input
                     type="checkbox"
@@ -1639,23 +1690,121 @@ export default function App({
               </form>
             )}
 
-            {modal === "category" && (
-              <form
-                onSubmit={submit((f) =>
-                  save("/categories", {
-                    name: f.get("name"),
-                    rollover: f.get("rollover") === "on",
-                  }),
-                )}
-              >
-                {field("Envelope name", "name")}
-                <label className="checkbox">
-                  <input type="checkbox" name="rollover" defaultChecked />
-                  Carry balance forward each month
-                </label>
-                <button disabled={busy || !online}>Create envelope</button>
-              </form>
-            )}
+            {modal === "category" &&
+              (() => {
+                const raw = catTargetInput.trim();
+                const parsed =
+                  raw && /^\d+(\.\d{1,2})?$/.test(raw) ? toMinor(raw) : 0;
+                const annualTarget =
+                  parsed > 0
+                    ? catCadence === "yearly"
+                      ? parsed
+                      : parsed * 12
+                    : 0;
+                const monthlyShare =
+                  parsed > 0
+                    ? catCadence === "yearly"
+                      ? Math.round(parsed / 12)
+                      : parsed
+                    : 0;
+                return (
+                  <form
+                    onSubmit={submit((f) => {
+                      const targetInput = catTargetInput.trim();
+                      const minorVal = targetInput ? toMinor(targetInput) : 0;
+                      const annualVal =
+                        minorVal > 0
+                          ? catCadence === "yearly"
+                            ? minorVal
+                            : minorVal * 12
+                          : 0;
+                      const monthlyVal =
+                        minorVal > 0
+                          ? catCadence === "yearly"
+                            ? Math.round(minorVal / 12)
+                            : minorVal
+                          : 0;
+                      save("/categories", {
+                        name: f.get("name"),
+                        rollover: catCadence === "yearly",
+                        ...(annualVal > 0
+                          ? { annual_target: annualVal, target_year: year }
+                          : {}),
+                        ...(f.get("assign_now") === "on" && monthlyVal > 0
+                          ? {
+                              initial_allocation: monthlyVal,
+                              initial_month: month + "-01",
+                            }
+                          : {}),
+                      });
+                    })}
+                  >
+                    <div className="seg">
+                      <button
+                        type="button"
+                        className={catCadence === "monthly" ? "active" : ""}
+                        onClick={() => setCatCadence("monthly")}
+                      >
+                        Monthly
+                      </button>
+                      <button
+                        type="button"
+                        className={catCadence === "yearly" ? "active" : ""}
+                        onClick={() => setCatCadence("yearly")}
+                      >
+                        Yearly / Sinking fund
+                      </button>
+                    </div>
+                    <label>
+                      Envelope name
+                      <input
+                        name="name"
+                        type="text"
+                        placeholder={
+                          catCadence === "yearly"
+                            ? "e.g. Car insurance, Travel"
+                            : "e.g. Groceries, Dining"
+                        }
+                        required
+                      />
+                    </label>
+                    <label>
+                      {catCadence === "yearly"
+                        ? "Yearly bill / target (optional)"
+                        : "Monthly target (optional)"}
+                      <input
+                        name="target"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="0.00"
+                        value={catTargetInput}
+                        onChange={(e) => setCatTargetInput(e.target.value)}
+                      />
+                    </label>
+                    {monthlyShare > 0 ? (
+                      <>
+                        <p className="hint">
+                          {catCadence === "yearly"
+                            ? `Set aside ${fmt(monthlyShare)}/mo to reach ${fmt(annualTarget)}/yr (carries forward each month).`
+                            : `Annual target: ${fmt(annualTarget)}/yr (resets each month).`}
+                        </p>
+                        <label className="checkbox">
+                          <input type="checkbox" name="assign_now" />
+                          Assign {fmt(monthlyShare)} for {month} now
+                        </label>
+                      </>
+                    ) : (
+                      <p className="hint">
+                        {catCadence === "yearly"
+                          ? "Carries unspent funds forward each month — ideal for annual bills and savings goals."
+                          : "Unspent funds return to Unassigned at the end of each month."}
+                      </p>
+                    )}
+                    <button disabled={busy || !online}>Create envelope</button>
+                  </form>
+                );
+              })()}
 
             {modal === "target" && (
               <form
@@ -1703,7 +1852,7 @@ export default function App({
                   save("/allocations", {
                     category_id: selected?.id || f.get("category_id"),
                     month: f.get("month") + "-01",
-                    amount: toMinor(f.get("amount")),
+                    amount: toMinor(allocAmount),
                   }),
                 )}
               >
@@ -1714,9 +1863,39 @@ export default function App({
                 )}
                 <div className="form-grid">
                   {field("Month", "month", "month", month)}
-                  {field("Amount (+/-)", "amount", "number")}
+                  <label>
+                    Amount (+/-)
+                    <input
+                      name="amount"
+                      type="number"
+                      step="0.01"
+                      value={allocAmount}
+                      onChange={(e) => setAllocAmount(e.target.value)}
+                      required
+                    />
+                  </label>
                 </div>
-                <p className="hint">{fmt(b.unassigned)} available to assign.</p>
+                <div
+                  className="row-actions"
+                  style={{ justifyContent: "space-between" }}
+                >
+                  <p className="hint">
+                    {fmt(b.unassigned)} available to assign.
+                  </p>
+                  {selected && selected.target > 0 && (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      onClick={() =>
+                        setAllocAmount(
+                          (Math.round(selected.target / 12) / 100).toFixed(2),
+                        )
+                      }
+                    >
+                      Use 1/12th ({fmt(Math.round(selected.target / 12))})
+                    </button>
+                  )}
+                </div>
                 <button disabled={busy || !online}>Assign</button>
               </form>
             )}

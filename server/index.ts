@@ -188,7 +188,7 @@ export async function createApp(
     try {
       const r = get<{ name: string }>(
         db,
-        "SELECT name FROM schema_migrations WHERE name='005_broker_links.sql'",
+        "SELECT name FROM schema_migrations WHERE name='006_category_rollover_edit.sql'",
       );
       if (!r) throw Error("Migration pending");
       res.json({ status: "ready" });
@@ -589,14 +589,40 @@ export async function createApp(
         .object({
           name: z.string().trim().min(1).max(100),
           rollover: z.boolean(),
+          annual_target: minor.nonnegative().optional(),
+          target_year: z.number().int().min(2000).max(2200).optional(),
+          initial_allocation: minor.nonnegative().optional(),
+          initial_month: date.refine((v) => v.endsWith("-01")).optional(),
         })
         .parse(req.body);
+      if (
+        b.initial_allocation &&
+        b.initial_allocation > 0 &&
+        !b.initial_month
+      ) {
+        throw new InputError("Initial month required");
+      }
       const id = randomUUID();
       run(
         db,
         "INSERT INTO categories(id,household_id,name,rollover) VALUES(?,?,?,?)",
         [id, h, b.name, b.rollover ? 1 : 0],
       );
+      if (b.annual_target && b.annual_target > 0) {
+        const targetYear = b.target_year ?? new Date().getUTCFullYear();
+        run(
+          db,
+          "INSERT INTO targets(household_id,category_id,year,amount) VALUES(?,?,?,?) ON CONFLICT(household_id,category_id,year) DO UPDATE SET amount=excluded.amount",
+          [h, id, targetYear, b.annual_target],
+        );
+      }
+      if (b.initial_allocation && b.initial_allocation > 0) {
+        run(
+          db,
+          "INSERT INTO allocations(id,household_id,category_id,month,amount) VALUES(?,?,?,?,?)",
+          [randomUUID(), h, id, b.initial_month!, b.initial_allocation],
+        );
+      }
       audit(db, h, res.locals.actor, "create", "category:" + id, b);
       const row = get<Row>(db, "SELECT * FROM categories WHERE id=?", [id])!;
       return {
@@ -615,6 +641,9 @@ export async function createApp(
           .object({
             name: z.string().trim().min(1).max(100),
             archived: z.boolean(),
+            rollover: z.boolean().optional(),
+            annual_target: minor.nonnegative().optional(),
+            target_year: z.number().int().min(2000).max(2200).optional(),
           })
           .parse(req.body);
         const before = get<Row>(
@@ -623,11 +652,28 @@ export async function createApp(
           [h, id],
         );
         if (!before) throw new InputError("Record missing");
-        run(
-          db,
-          `UPDATE ${entity} SET name=?,archived=? WHERE household_id=? AND id=?`,
-          [b.name, b.archived ? 1 : 0, h, id],
-        );
+        if (entity === "categories") {
+          const nextRollover =
+            b.rollover !== undefined ? (b.rollover ? 1 : 0) : before.rollover;
+          run(
+            db,
+            "UPDATE categories SET name=?,archived=?,rollover=? WHERE household_id=? AND id=?",
+            [b.name, b.archived ? 1 : 0, nextRollover, h, id],
+          );
+          if (b.annual_target !== undefined && b.target_year !== undefined) {
+            run(
+              db,
+              "INSERT INTO targets(household_id,category_id,year,amount) VALUES(?,?,?,?) ON CONFLICT(household_id,category_id,year) DO UPDATE SET amount=excluded.amount",
+              [h, id, b.target_year, b.annual_target],
+            );
+          }
+        } else {
+          run(
+            db,
+            `UPDATE ${entity} SET name=?,archived=? WHERE household_id=? AND id=?`,
+            [b.name, b.archived ? 1 : 0, h, id],
+          );
+        }
         audit(db, h, res.locals.actor, "update-settings", entity + ":" + id, {
           before,
           after: b,
