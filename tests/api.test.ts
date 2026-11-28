@@ -707,3 +707,105 @@ test("linked bank-to-brokerage transfers preserve net worth and broker CSV impor
     db.close();
   }
 });
+
+test("copy-previous copies last month allocations across year boundary and skips already-assigned or archived envelopes", async () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  const app = await createApp(db, { APP_ENV: "test", AUTH_MODE: "local" });
+  const headers = {
+    "Content-Type": "application/json",
+    Origin: "http://127.0.0.1:3101",
+  };
+  const postApi = async (path: string, body: unknown) => {
+    const r = await dispatch(
+      app,
+      "POST",
+      "/api" + path,
+      { ...headers, "Idempotency-Key": crypto.randomUUID() },
+      body,
+    );
+    return { status: r.status, body: r.json() };
+  };
+
+  try {
+    await postApi("/setup", {
+      name: "Home",
+      currency: "EUR",
+      timezone: "UTC",
+      starting_funds: 500000,
+    });
+    const groceries = await postApi("/categories", {
+      name: "Groceries",
+      rollover: false,
+    });
+    const rent = await postApi("/categories", {
+      name: "Rent",
+      rollover: false,
+    });
+    const oldCat = await postApi("/categories", {
+      name: "Old",
+      rollover: false,
+    });
+
+    await postApi("/allocations", {
+      category_id: groceries.body.id,
+      month: "2026-12-01",
+      amount: 40000,
+    });
+    await postApi("/allocations", {
+      category_id: rent.body.id,
+      month: "2026-12-01",
+      amount: 100000,
+    });
+    await postApi("/allocations", {
+      category_id: oldCat.body.id,
+      month: "2026-12-01",
+      amount: 15000,
+    });
+    await postApi(`/categories/${oldCat.body.id}/settings`, {
+      name: "Old",
+      archived: true,
+    });
+
+    // Pre-assign Rent in January so copy-previous skips it
+    await postApi("/allocations", {
+      category_id: rent.body.id,
+      month: "2027-01-01",
+      amount: 90000,
+    });
+
+    const res = await postApi("/allocations/copy-previous", {
+      month: "2027-01-01",
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.copied, 1);
+    assert.equal(res.body.total, 40000);
+    assert.equal(res.body.from_month, "2026-12-01");
+
+    const state = (await dispatch(app, "GET", "/api/state")).json();
+    const janAllocs = state.allocations.filter(
+      (a: any) => a.month === "2027-01-01",
+    );
+    assert.equal(janAllocs.length, 2);
+    assert.equal(
+      janAllocs.find((a: any) => a.category_id === groceries.body.id)?.amount,
+      40000,
+    );
+    assert.equal(
+      janAllocs.find((a: any) => a.category_id === rent.body.id)?.amount,
+      90000,
+    );
+    assert.equal(
+      janAllocs.find((a: any) => a.category_id === oldCat.body.id),
+      undefined,
+    );
+
+    const dup = await postApi("/allocations/copy-previous", {
+      month: "2027-01-01",
+    });
+    assert.equal(dup.status, 400);
+    assert.match(dup.body.error, /already assigned/i);
+  } finally {
+    db.close();
+  }
+});

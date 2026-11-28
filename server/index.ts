@@ -687,6 +687,80 @@ export async function createApp(
     write(req, res, (h) => moveAllocation(db, h, res.locals.actor, req.body)),
   );
 
+  app.post("/api/allocations/copy-previous", (req, res) =>
+    write(req, res, (h) => {
+      const b = z
+        .object({ month: date.refine((v) => v.endsWith("-01")) })
+        .parse(req.body);
+      const [y, m] = b.month.split("-").map(Number);
+      const prevYear = m === 1 ? y - 1 : y;
+      const prevM = m === 1 ? 12 : m - 1;
+      const prevMonth = `${String(prevYear).padStart(4, "0")}-${String(prevM).padStart(2, "0")}-01`;
+
+      const prevRows = all<{ category_id: string; total: number }>(
+        db,
+        `SELECT a.category_id, SUM(a.amount) AS total
+         FROM allocations a
+         JOIN categories c ON c.household_id = a.household_id AND c.id = a.category_id
+         WHERE a.household_id = ? AND a.month = ? AND c.archived = 0
+         GROUP BY a.category_id
+         HAVING SUM(a.amount) > 0`,
+        [h, prevMonth],
+      );
+      if (!prevRows.length) {
+        throw new InputError("No allocations in the previous month to copy");
+      }
+
+      const existingRows = all<{ category_id: string; total: number }>(
+        db,
+        `SELECT category_id, SUM(amount) AS total
+         FROM allocations
+         WHERE household_id = ? AND month = ?
+         GROUP BY category_id`,
+        [h, b.month],
+      );
+      const existing = new Set(
+        existingRows
+          .filter((r) => Number(r.total) !== 0)
+          .map((r) => r.category_id),
+      );
+
+      let copied = 0;
+      let total = 0;
+      for (const r of prevRows) {
+        if (existing.has(r.category_id)) continue;
+        const amount = Number(r.total);
+        run(
+          db,
+          "INSERT INTO allocations(id,household_id,category_id,month,amount) VALUES(?,?,?,?,?)",
+          [randomUUID(), h, r.category_id, b.month, amount],
+        );
+        copied++;
+        total += amount;
+      }
+
+      if (copied === 0) {
+        throw new InputError(
+          "All envelopes from last month are already assigned",
+        );
+      }
+
+      audit(db, h, res.locals.actor, "copy-allocations", b.month, {
+        from_month: prevMonth,
+        copied,
+        total,
+      });
+
+      return {
+        ok: true,
+        copied,
+        total,
+        from_month: prevMonth,
+        to_month: b.month,
+      };
+    }),
+  );
+
   app.post("/api/transactions", (req, res) =>
     write(req, res, (h) => post(db, h, res.locals.actor, req.body)),
   );

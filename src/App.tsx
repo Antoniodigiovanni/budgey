@@ -585,6 +585,27 @@ export default function App({
       ? quickCategory
       : activeCategories[0]?.id || "";
 
+  const [mYear, mNum] = month.split("-").map(Number);
+  const prevMonth = `${String(mNum === 1 ? mYear - 1 : mYear).padStart(4, "0")}-${String(mNum === 1 ? 12 : mNum - 1).padStart(2, "0")}`;
+  const prevByCat = new Map<string, number>();
+  for (const a of (data.allocations || []) as Row[]) {
+    if (String(a.month).startsWith(prevMonth)) {
+      prevByCat.set(
+        a.category_id,
+        (prevByCat.get(a.category_id) || 0) + Number(a.amount || 0),
+      );
+    }
+  }
+  const copyablePrev = activeCategories
+    .map((c) => ({
+      id: c.id,
+      prevAmount: prevByCat.get(c.id) || 0,
+      curAssigned: b.categories.find((bc) => bc.id === c.id)?.assigned ?? 0,
+    }))
+    .filter((x) => x.prevAmount > 0 && x.curAssigned === 0);
+  const copyablePrevCount = copyablePrev.length;
+  const copyablePrevTotal = copyablePrev.reduce((s, x) => s + x.prevAmount, 0);
+
   return (
     <div className="app">
       <aside inert={!!modal}>
@@ -866,6 +887,27 @@ export default function App({
                 <div className="card-head">
                   <h2>Envelopes</h2>
                   <div className="row-actions">
+                    {!annual && copyablePrevCount > 0 && (
+                      <button
+                        className="btn-ghost btn-sm"
+                        disabled={busy || !online}
+                        title={`Copy ${fmt(copyablePrevTotal)} across ${copyablePrevCount} envelope(s) from ${prevMonth}`}
+                        onClick={() =>
+                          run(async () => {
+                            const res = await api(
+                              "/allocations/copy-previous",
+                              { month: `${month}-01` },
+                            );
+                            setNotice(
+                              `Copied ${res.copied} envelope(s) (${fmt(res.total)}) from ${prevMonth}.`,
+                            );
+                            await refresh();
+                          })
+                        }
+                      >
+                        Copy last month
+                      </button>
+                    )}
                     {b.categories.length >= 2 && (
                       <button
                         className="btn-ghost btn-sm"
